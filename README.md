@@ -313,7 +313,8 @@ Traitement (`WebhookProcessor`) :
 - les handlers qui le supportent tournent **dans une transaction** : une exception annule leur travail, l'événement
   passe `failed` et l'endpoint répond **500** pour que Stripe le renvoie ; un conflit avec une livraison concurrente
   (même abonnement : verrou optimiste, contrainte d'unicité) relance une fois le traitement ;
-- un objet d'une autre application du compte Stripe → `ignored` (voir l'ordre des handlers ci-dessous) ;
+- un objet d'une autre application du compte Stripe → `ignored`, payload réduit à son enveloppe (données des clients
+  des autres applications non conservées ; voir l'ordre des handlers ci-dessous) ;
 - réponses : 200 `{"status": "processed|ignored"}`, 400 `{"error": "invalid_signature"}` (le détail est dans le log
   `saas_stripe`, jamais dans la réponse), 409 `{"status": "processing"}`, 500 `{"status": "failed"}`.
 
@@ -521,11 +522,14 @@ bin/console lle:saas:plan:sync
 bin/console lle:saas:reconcile           # rapport
 bin/console lle:saas:reconcile --fix     # synchronise les abonnements manquants ou différents
 
-# rétention des journaux StripeEvent / StripeApiCall (90 jours par défaut, webhooks en échec conservés)
-bin/console lle:saas:monitor:purge --days=90 [--include-failed]
+# rétention des journaux StripeEvent / StripeApiCall (90 jours par défaut ; webhooks en échec : 365 jours)
+bin/console lle:saas:monitor:purge --days=90 [--failed-days=365] [--include-failed]
 
 # webhooks en échec
 bin/console lle:saas:webhook:replay --failed
+
+# droit à l'effacement (voir RGPD)
+bin/console lle:saas:gdpr:anonymize <id client | cus_...> [--customer] [--dry-run]
 ```
 
 Crons suggérés : `lle:saas:reconcile` quotidien (alerte si échec), `lle:saas:monitor:purge` hebdomadaire.
@@ -570,20 +574,49 @@ client Stripe, sans lien en base.
 
 ## Données personnelles (RGPD)
 
-Les journaux contiennent des données personnelles : `StripeEvent.payload` (nom, email, adresse de facturation des
-clients et factures Stripe) et `StripeApiCall.requestPayload` (nom et email envoyés à Stripe). À prendre en compte :
+Données personnelles stockées par le bundle :
+
+- `Customer` : nom, email de facturation, id du client Stripe ;
+- `StripeEvent.payload` : objet Stripe complet de chaque webhook (nom, email, téléphone, adresse, numéros de TVA des
+  clients ; `customer_*` des factures ; `customer_details` des sessions Checkout) ;
+- `StripeApiCall.requestPayload` / `errorMessage` : nom et email envoyés à Stripe, messages d'erreur ;
+- logs `saas_stripe` : identifiants seulement (pas de payload), messages d'exception.
+
+Les données de carte ne passent jamais par l'application (Checkout et espace client hébergés par Stripe).
+
+À prendre en compte :
 
 - durée de conservation : `lle:saas:monitor:purge` (90 jours par défaut) en cron ; les webhooks en échec sont gardés
-  tant que `--include-failed` n'est pas passé ;
-- accès : réservé aux rôles d'administration ci-dessus ;
-- droit à l'effacement : supprimer le client dans Stripe (Stripe a ses propres obligations de conservation des
-  factures), puis purger les journaux ; aucun effacement automatique par client n'est fourni ;
+  plus longtemps pour être examinés (`--failed-days`, 365 jours par défaut), jamais sans limite ;
+- compte Stripe partagé : chaque endpoint reçoit aussi les webhooks des **autres** applications ; un objet d'une autre
+  application est journalisé `ignored` **sans ses données** (seule l'enveloppe est gardée : ids de l'événement et de
+  l'objet, type, date, mode, version) ; limiter malgré tout l'endpoint aux événements nécessaires ;
+- accès et export : réservés aux rôles d'administration ci-dessus (les exports Crudit sortent des copies) ;
 - Stripe est un sous-traitant à déclarer dans le registre de l'application.
+
+### Droit à l'effacement
+
+```bash
+bin/console lle:saas:gdpr:anonymize 42 --dry-run       # client local 42 : ce qui serait anonymisé
+bin/console lle:saas:gdpr:anonymize 42 --customer      # journaux + client local (anonymisé, détaché de Stripe)
+bin/console lle:saas:gdpr:anonymize cus_ABC123         # journaux d'un client Stripe (même sans client local)
+```
+
+Dans les journaux du client Stripe (`StripeEvent.payload`, `StripeApiCall.requestPayload`), les champs personnels
+(`name`, `email`, `phone`, `address`, `shipping`, `description`, `tax_ids`, `billing_details`, `customer_details`,
+`customer_*`, `receipt_email`, à toute profondeur) sont remplacés par `[anonymized]` ; ids, types, statuts, montants et
+dates sont conservés ; les messages d'erreur des appels API sont remplacés. Avec `--customer` : nom → `[anonymized]`,
+email de facturation et id Stripe vidés ; refusé si un abonnement est encore en cours. Confirmation demandée en mode
+interactif (`-n` pour un script). Service réutilisable : `Lle\SaasBundle\Service\PersonalDataAnonymizer`.
+
+Procédure complète : résilier l'abonnement ; supprimer le client dans Stripe (Stripe conserve ce que la loi lui
+impose, dont les factures) ; lancer la commande avec `--customer` ; effacer les utilisateurs du client
+(application / Connect). Logs et sauvegardes suivent leur propre rotation.
 
 ## API publique
 
 Utilisables par l'application (stables) : `Contracts\*`, `Entity\*`, `Enum\*`, `Event\*`, `Exception\*`,
-`Repository\*`, `Service\SubscriptionChecker`, `SeatManager`, `CheckoutService` (dont `confirm()`), `BillingPortalService`, `CustomerSynchronizer`,
+`Repository\*`, `Service\SubscriptionChecker`, `SeatManager`, `PersonalDataAnonymizer`, `CheckoutService` (dont `confirm()`), `BillingPortalService`, `CustomerSynchronizer`,
 `TenantProvider`, `Security\SaasRole`, `SubscriptionVoter`, `CustomerBillingVoter`, `Attribute\IsSubscribed`, `Stripe\StripeGatewayInterface`,
 `StripeApiCallJournalInterface`, `Webhook\StripeEventHandlerInterface`, `StripeEventType`, les routes, les commandes
 et la configuration `lle_saas`.

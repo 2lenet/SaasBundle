@@ -66,4 +66,23 @@ class StripeEventRepository extends ServiceEntityRepository
 
         return is_int($deleted) ? $deleted : 0;
     }
+
+    /**
+     * Deletes the failed events received before the date (their own, longer, retention).
+     *
+     * @return int number of deleted events
+     */
+    public function deleteFailedReceivedBefore(DateTimeImmutable $before): int
+    {
+        $deleted = $this->createQueryBuilder('event')
+            ->delete()
+            ->andWhere('event.receivedAt < :before')
+            ->andWhere('event.status = :failed')
+            ->setParameter('before', $before)
+            ->setParameter('failed', StripeEventStatus::Failed->value)
+            ->getQuery()
+            ->execute();
+
+        return is_int($deleted) ? $deleted : 0;
+    }
 }

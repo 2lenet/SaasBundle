@@ -201,6 +201,36 @@ class WebhookProcessorTest extends DatabaseTestCase
         $this->assertSame([], $this->entityManager->getRepository(Plan::class)->findAll());
     }
 
+    /**
+     * Shared Stripe account: the data of the customers of the other applications is not kept, only the envelope.
+     */
+    public function testPayloadOfAnObjectOfAnotherApplicationIsNotKept(): void
+    {
+        $this->handler()->exceptions = [new ForeignStripeObjectException('cus_other')];
+        $payload = StripeEventPayload::json(self::EVENT_ID, RecordingStripeEventHandler::TYPE, [
+            'id' => 'cus_other',
+            'object' => 'customer',
+            'name' => 'Jane Doe',
+            'email' => 'jane@other-app.test',
+        ]);
+
+        $this->receive($payload);
+
+        $journal = $this->journal();
+        $this->assertSame(StripeEventStatus::Ignored, $journal->getStatus());
+        $this->assertSame([
+            'id' => self::EVENT_ID,
+            'object' => 'event',
+            'type' => RecordingStripeEventHandler::TYPE,
+            'livemode' => false,
+            'api_version' => StripeEventPayload::API_VERSION,
+            'created' => StripeEventPayload::CREATED,
+            'data' => ['object' => ['id' => 'cus_other', 'object' => 'customer']],
+        ], $journal->getPayload());
+        $this->assertSame('cus_other', $journal->getObjectId());
+        $this->assertStringNotContainsString('jane', (string) json_encode($journal->getPayload()));
+    }
+
     public function testHandlerDeclaringTheObjectForeignDoesNotCancelTheOtherHandlers(): void
     {
         $foreignHandler = new class implements StripeEventHandlerInterface {

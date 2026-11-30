@@ -22,6 +22,7 @@ class MonitorPurgeCommand extends Command
     public const NAME = 'lle:saas:monitor:purge';
     public const OPTION_DAYS = 'days';
     public const OPTION_INCLUDE_FAILED = 'include-failed';
+    public const OPTION_FAILED_DAYS = 'failed-days';
 
     public function __construct(
         protected MonitoringPurger $monitoringPurger,
@@ -39,7 +40,14 @@ class MonitorPurgeCommand extends Command
                 'Retention, in days',
                 (string) MonitoringPurger::DEFAULT_DAYS,
             )
-            ->addOption(self::OPTION_INCLUDE_FAILED, null, InputOption::VALUE_NONE, 'Also delete the failed webhook events');
+            ->addOption(self::OPTION_INCLUDE_FAILED, null, InputOption::VALUE_NONE, 'Delete the failed webhook events with the others')
+            ->addOption(
+                self::OPTION_FAILED_DAYS,
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Retention of the failed webhook events, in days',
+                (string) MonitoringPurger::DEFAULT_FAILED_DAYS,
+            );
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -50,6 +58,7 @@ class MonitorPurgeCommand extends Command
             $report = $this->monitoringPurger->purge(
                 (int) $input->getOption(self::OPTION_DAYS),
                 $input->getOption(self::OPTION_INCLUDE_FAILED) === true,
+                (int) $input->getOption(self::OPTION_FAILED_DAYS),
             );
         } catch (InvalidArgumentException $exception) {
             $io->error($exception->getMessage());

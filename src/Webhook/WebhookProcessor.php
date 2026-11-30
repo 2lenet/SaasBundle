@@ -37,7 +37,8 @@ use Throwable;
  *  3. the event is claimed ("processing") with a conditional update: a concurrent delivery of the same event gets
  *     a 409 and is sent again later by Stripe;
  *  4. the handlers supporting its type run in one transaction, in the order of their tag priority; no handler, or a
- *     Stripe object of another application of the account for every handler → "ignored"; a conflict with a
+ *     Stripe object of another application of the account for every handler → "ignored", payload reduced to its
+ *     envelope (GDPR: data of the customers of another application); a conflict with a
  *     concurrent delivery (same subscription) → run once more;
  *  5. the events of the bundle are dispatched to the application once the transaction is committed;
  *  6. the outcome (status, attempts, error, duration) is saved, even when the transaction was rolled back.
@@ -52,6 +53,10 @@ class WebhookProcessor
     /** Runs of the handlers when they conflict with a concurrent delivery (unique constraint, optimistic lock). */
     public const MAX_RUNS = 2;
     public const LISTENER_FAILURE = 'Listener failure, changes committed: ';
+
+    /** Fields of an event, and of its object, kept for a Stripe object of another application. */
+    public const ENVELOPE_FIELDS = ['id', 'object', 'type', 'livemode', 'api_version', 'created'];
+    public const ENVELOPE_OBJECT_FIELDS = ['id', 'object'];
 
     /** Statuses a Stripe delivery may claim (processed / ignored ones are duplicates). */
     public const RECEIVE_CLAIMABLE = [StripeEventStatus::Received, StripeEventStatus::Failed];
@@ -183,7 +188,7 @@ class WebhookProcessor
                 });
             } catch (ForeignStripeObjectException) {
                 $this->lifecycleEvents->discard();
-                $journal->setStatus(StripeEventStatus::Ignored);
+                $journal->setStatus(StripeEventStatus::Ignored)->setPayload($this->envelope($journal->getPayload()));
 
                 return;
             } catch (UniqueConstraintViolationException | OptimisticLockException $exception) {
@@ -335,6 +340,7 @@ class WebhookProcessor
                 return $journal;
             }
             $managed
+                ->setPayload($journal->getPayload())
                 ->setStatus($journal->getStatus())
                 ->setError($journal->getError())
                 ->setProcessedAt($journal->getProcessedAt())
@@ -344,6 +350,23 @@ class WebhookProcessor
         $entityManager->flush();
 
         return $journal;
+    }
+
+    /**
+     * Object of another application of the shared Stripe account: the data of its customers has no reason to be kept
+     * here (GDPR), only what identifies the event and its object.
+     *
+     * @param array<mixed> $payload
+     *
+     * @return array<mixed>
+     */
+    protected function envelope(array $payload): array
+    {
+        $object = is_array($payload['data']['object'] ?? null) ? $payload['data']['object'] : [];
+        $envelope = array_intersect_key($payload, array_flip(self::ENVELOPE_FIELDS));
+        $envelope['data'] = ['object' => array_intersect_key($object, array_flip(self::ENVELOPE_OBJECT_FIELDS))];
+
+        return $envelope;
     }
 
     protected function entityManager(): EntityManagerInterface

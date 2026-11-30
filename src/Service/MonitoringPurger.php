@@ -18,6 +18,8 @@ use Lle\SaasBundle\Repository\StripeEventRepository;
 class MonitoringPurger
 {
     public const DEFAULT_DAYS = 90;
+    /** Failed webhook events are kept longer (to be looked at or replayed), but not forever (GDPR). */
+    public const DEFAULT_FAILED_DAYS = 365;
     public const MINIMUM_DAYS = 1;
     public const INVALID_DAYS = 'The retention must be at least ' . self::MINIMUM_DAYS . ' day.';
 
@@ -28,21 +30,26 @@ class MonitoringPurger
     }
 
     /**
-     * Deletes the entries older than $days days. Failed webhook events are kept unless $includeFailed.
+     * Deletes the entries older than $days days. Failed webhook events are kept $failedDays days, or $days days with
+     * $includeFailed.
      *
      * @throws InvalidArgumentException
      */
-    public function purge(int $days, bool $includeFailed): PurgeReport
+    public function purge(int $days, bool $includeFailed, int $failedDays = self::DEFAULT_FAILED_DAYS): PurgeReport
     {
-        if ($days < self::MINIMUM_DAYS) {
+        if ($days < self::MINIMUM_DAYS || $failedDays < self::MINIMUM_DAYS) {
             throw new InvalidArgumentException(self::INVALID_DAYS);
         }
 
         $before = new DateTimeImmutable('-' . $days . ' days');
+        $deletedEvents = $this->stripeEventRepository->deleteReceivedBefore($before, $includeFailed);
+        if (!$includeFailed) {
+            $deletedEvents += $this->stripeEventRepository->deleteFailedReceivedBefore(new DateTimeImmutable('-' . $failedDays . ' days'));
+        }
 
         return new PurgeReport(
             $before,
-            $this->stripeEventRepository->deleteReceivedBefore($before, $includeFailed),
+            $deletedEvents,
             $this->stripeApiCallRepository->deleteCreatedBefore($before),
         );
     }

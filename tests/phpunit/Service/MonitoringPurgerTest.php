@@ -41,6 +41,27 @@ class MonitoringPurgerTest extends DatabaseTestCase
         $this->assertSame([], $this->remainingEventIds());
     }
 
+    public function testFailedEventsAreDeletedAfterTheirOwnRetention(): void
+    {
+        $this->givenEvent('evt_very_old_failed', StripeEventStatus::Failed, '-400 days');
+        $this->givenEvent('evt_old_failed', StripeEventStatus::Failed, '-40 days');
+        $this->givenEvent('evt_recent', StripeEventStatus::Processed, '-1 day');
+
+        $report = $this->service(MonitoringPurger::class)->purge(self::DAYS, false, MonitoringPurger::DEFAULT_FAILED_DAYS);
+
+        $this->assertSame(1, $report->getDeletedEvents());
+        $this->assertSame(['evt_old_failed', 'evt_recent'], $this->remainingEventIds());
+    }
+
+    public function testFailedRetentionMustBeAtLeastOneDay(): void
+    {
+        $purger = $this->service(MonitoringPurger::class);
+
+        $this->expectException(InvalidArgumentException::class);
+
+        $purger->purge(self::DAYS, false, 0);
+    }
+
     public function testRetentionMustBeAtLeastOneDay(): void
     {
         $purger = $this->service(MonitoringPurger::class);

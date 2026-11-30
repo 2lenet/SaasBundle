@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Lle\SaasBundle\Tests\Kernel;
 
+use Lle\SaasBundle\Command\GdprAnonymizeCommand;
 use Lle\SaasBundle\Command\MonitorPurgeCommand;
 use Lle\SaasBundle\Command\PlanSyncCommand;
 use Lle\SaasBundle\Command\ReconcileCommand;
@@ -69,6 +70,7 @@ class BundleBootTest extends KernelTestCase
         $this->assertTrue($application->has(WebhookReplayCommand::NAME));
         $this->assertTrue($application->has(ReconcileCommand::NAME));
         $this->assertTrue($application->has(MonitorPurgeCommand::NAME));
+        $this->assertTrue($application->has(GdprAnonymizeCommand::NAME));
     }
 
     public function testTranslationsOfTheBundleAreLoaded(): void
