@@ -26,6 +26,7 @@ class StripeGateway implements StripeGatewayInterface
     public const OPERATION_CHECKOUT_SESSIONS_RETRIEVE = 'checkout.sessions.retrieve';
     public const OPERATION_BILLING_PORTAL_SESSIONS_CREATE = 'billing_portal.sessions.create';
     public const OPERATION_SUBSCRIPTIONS_RETRIEVE = 'subscriptions.retrieve';
+    public const OPERATION_SUBSCRIPTIONS_UPDATE = 'subscriptions.update';
     public const OPERATION_SUBSCRIPTIONS_LIST = 'subscriptions.all';
     public const PARAM_ID = 'id';
     public const PAGE_SIZE = 100;
@@ -81,6 +82,15 @@ class StripeGateway implements StripeGatewayInterface
         );
 
         return $prices;
+    }
+
+    public function updateSubscription(string $stripeSubscriptionId, array $params): Subscription
+    {
+        return $this->recorder->record(
+            self::OPERATION_SUBSCRIPTIONS_UPDATE,
+            $params,
+            fn (): Subscription => $this->client->subscriptions->update($stripeSubscriptionId, $params),
+        );
     }
 
     public function listNonCanceledSubscriptions(): array

@@ -67,6 +67,14 @@ class Plan implements Stringable
     #[ORM\Column(type: Types::INTEGER)]
     protected int $position = 0;
 
+    /** Billed per seat: the quantity of the subscription follows the number of users of the customer. */
+    #[ORM\Column(type: Types::BOOLEAN)]
+    protected bool $perSeat = false;
+
+    /** Most users a customer on this plan may have; null: no limit. */
+    #[ORM\Column(type: Types::INTEGER, nullable: true)]
+    protected ?int $maxSeats = null;
+
     #[ORM\Column(type: Types::DATETIME_IMMUTABLE, nullable: true)]
     protected ?DateTimeImmutable $syncedAt = null;
 
@@ -216,6 +224,30 @@ class Plan implements Stringable
     public function setPosition(int $position): static
     {
         $this->position = $position;
+
+        return $this;
+    }
+
+    public function isPerSeat(): bool
+    {
+        return $this->perSeat;
+    }
+
+    public function setPerSeat(bool $perSeat): static
+    {
+        $this->perSeat = $perSeat;
+
+        return $this;
+    }
+
+    public function getMaxSeats(): ?int
+    {
+        return $this->maxSeats;
+    }
+
+    public function setMaxSeats(?int $maxSeats): static
+    {
+        $this->maxSeats = $maxSeats;
 
         return $this;
     }

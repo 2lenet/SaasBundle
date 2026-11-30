@@ -22,6 +22,7 @@ class LleSaasExtension extends Extension implements PrependExtensionInterface
 
     public const PARAMETER_USER_CLASS = 'lle_saas.user_class';
     public const PARAMETER_CUSTOMER_CLASS = 'lle_saas.customer_class';
+    public const PARAMETER_SEATS_PRORATION_BEHAVIOR = 'lle_saas.seats.proration_behavior';
     public const PARAMETER_ROUTES = 'lle_saas.routes';
     public const PARAMETER_STRIPE_SECRET_KEY = 'lle_saas.stripe.secret_key';
     public const PARAMETER_STRIPE_WEBHOOK_SECRET = 'lle_saas.stripe.webhook_secret';
@@ -70,6 +71,7 @@ class LleSaasExtension extends Extension implements PrependExtensionInterface
         $container->setParameter(self::PARAMETER_STRIPE_WEBHOOK_SECRET, $config['stripe']['webhook_secret']);
         $container->setParameter(self::PARAMETER_STRIPE_API_VERSION, $config['stripe']['api_version']);
         $container->setParameter(self::PARAMETER_STRIPE_APP_ID, $config['stripe']['app_id']);
+        $container->setParameter(self::PARAMETER_SEATS_PRORATION_BEHAVIOR, $config['seats']['proration_behavior']);
 
         $loader = new YamlFileLoader($container, new FileLocator(__DIR__ . '/../Resources/config'));
         $loader->load('services.yaml');

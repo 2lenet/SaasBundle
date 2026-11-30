@@ -229,6 +229,23 @@ class StripeGatewayTest extends TestCase
         $this->assertSame(self::STRIPE_CUSTOMER_ID, $call->getStripeCustomerId());
     }
 
+    public function testUpdateSubscriptionIsJournaledWithItsCustomer(): void
+    {
+        $this->httpClient->queue(['id' => 'sub_1', 'object' => 'subscription', 'customer' => self::STRIPE_CUSTOMER_ID, 'status' => 'active']);
+        $gateway = $this->gateway();
+        $params = ['items' => [['id' => 'si_1', 'quantity' => 4]], 'proration_behavior' => 'create_prorations'];
+
+        $gateway->updateSubscription('sub_1', $params);
+
+        $request = $this->httpClient->getRequests()[0];
+        $this->assertSame('post', $request['method']);
+        $this->assertStringEndsWith('/v1/subscriptions/sub_1', $request['url']);
+        $call = $this->journal->calls[0];
+        $this->assertSame(StripeGateway::OPERATION_SUBSCRIPTIONS_UPDATE, $call->getOperation());
+        $this->assertSame($params, $call->getRequestPayload());
+        $this->assertSame(self::STRIPE_CUSTOMER_ID, $call->getStripeCustomerId());
+    }
+
     public function testListNonCanceledSubscriptionsLeavesTheHistoryOut(): void
     {
         $this->httpClient->queue([

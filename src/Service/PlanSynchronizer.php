@@ -29,6 +29,10 @@ class PlanSynchronizer
 {
     /** Optional metadata of the Stripe price giving the display order of the plan. */
     public const METADATA_POSITION = 'position';
+    /** Optional metadata of the Stripe price: "true" bills the plan per seat (quantity = users of the customer). */
+    public const METADATA_PER_SEAT = 'per_seat';
+    /** Optional metadata of the Stripe price: most users a customer on the plan may have. */
+    public const METADATA_MAX_SEATS = 'max_seats';
 
     public function __construct(
         protected StripeGatewayInterface $gateway,
@@ -101,6 +105,16 @@ class PlanSynchronizer
             || ($product instanceof Product && $this->appScope->owns($product->metadata));
     }
 
+    /**
+     * A positive whole number, otherwise no limit (a typo in the Stripe dashboard must not lock the customers out).
+     */
+    protected function maxSeats(Price $price): ?int
+    {
+        $maxSeats = filter_var($price->metadata[self::METADATA_MAX_SEATS] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+        return is_int($maxSeats) ? $maxSeats : null;
+    }
+
     protected function hydrate(Plan $plan, Price $price, string $lookupKey, DateTimeImmutable $now): void
     {
         $product = $price->product;
@@ -118,6 +132,8 @@ class PlanSynchronizer
             ->setInterval(PlanInterval::tryFrom((string) $price->recurring?->interval))
             ->setIntervalCount($price->recurring->interval_count ?? 1)
             ->setPosition((int) ($price->metadata[self::METADATA_POSITION] ?? 0))
+            ->setPerSeat(($price->metadata[self::METADATA_PER_SEAT] ?? null) === 'true')
+            ->setMaxSeats($this->maxSeats($price))
             ->setActive($price->active && $productActive)
             ->setSyncedAt($now);
     }

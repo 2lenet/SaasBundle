@@ -51,6 +51,27 @@ class ConfigurationTest extends TestCase
         $this->assertSame(self::API_VERSION, $config['stripe']['api_version']);
         $this->assertSame(self::APP_ID, $config['stripe']['app_id']);
         $this->assertSame(self::ROUTES, $config['routes']);
+        $this->assertSame('create_prorations', $config['seats']['proration_behavior']);
+    }
+
+    public function testSeatProrationIsAStripeBehavior(): void
+    {
+        $input = self::minimalConfig();
+        $input['seats'] = ['proration_behavior' => 'always_invoice'];
+
+        $config = $this->process($input);
+
+        $this->assertSame('always_invoice', $config['seats']['proration_behavior']);
+    }
+
+    public function testUnknownSeatProrationIsRefused(): void
+    {
+        $input = self::minimalConfig();
+        $input['seats'] = ['proration_behavior' => 'sometimes'];
+
+        $this->expectException(InvalidConfigurationException::class);
+
+        $this->process($input);
     }
 
     public function testRedirectRoutesAreRequired(): void

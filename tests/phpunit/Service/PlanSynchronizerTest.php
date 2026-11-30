@@ -38,6 +38,29 @@ class PlanSynchronizerTest extends DatabaseTestCase
         $this->assertSame(2, $plan->getPosition());
         $this->assertTrue($plan->isActive());
         $this->assertNotNull($plan->getSyncedAt());
+        $this->assertFalse($plan->isPerSeat());
+        $this->assertNull($plan->getMaxSeats());
+    }
+
+    public function testReadsTheSeatPricingFromThePriceMetadata(): void
+    {
+        $synchronizer = $this->synchronizer([
+            $this->price('price_team', 'team', 900, 'month', metadata: [PlanSynchronizer::METADATA_PER_SEAT => 'true', PlanSynchronizer::METADATA_MAX_SEATS => '10']),
+            $this->price('price_free', 'free', 0, 'month', metadata: [PlanSynchronizer::METADATA_MAX_SEATS => '3']),
+            $this->price('price_odd', 'odd', 0, 'month', metadata: [PlanSynchronizer::METADATA_PER_SEAT => 'yes', PlanSynchronizer::METADATA_MAX_SEATS => 'many']),
+        ]);
+
+        $synchronizer->synchronize();
+
+        $team = $this->plan('team');
+        $this->assertTrue($team->isPerSeat());
+        $this->assertSame(10, $team->getMaxSeats());
+        $free = $this->plan('free');
+        $this->assertFalse($free->isPerSeat());
+        $this->assertSame(3, $free->getMaxSeats());
+        $odd = $this->plan('odd');
+        $this->assertFalse($odd->isPerSeat());
+        $this->assertNull($odd->getMaxSeats());
     }
 
     public function testUpdatesAPlanWhenItsLookupKeyMovedToANewPrice(): void
@@ -113,6 +136,9 @@ class PlanSynchronizerTest extends DatabaseTestCase
         return new PlanSynchronizer($gateway, $this->service(PlanRepository::class), $this->entityManager, new StripeAppScope(self::APP_ID));
     }
 
+    /**
+     * @param array<string, string> $metadata of the price
+     */
     protected function price(
         string $priceId,
         ?string $lookupKey,
@@ -123,8 +149,9 @@ class PlanSynchronizerTest extends DatabaseTestCase
         ?string $position = null,
         ?string $productApp = self::APP_ID,
         ?string $priceApp = null,
+        array $metadata = [],
     ): Price {
-        $priceMetadata = $position === null ? [] : [PlanSynchronizer::METADATA_POSITION => $position];
+        $priceMetadata = $metadata + ($position === null ? [] : [PlanSynchronizer::METADATA_POSITION => $position]);
         if ($priceApp !== null) {
             $priceMetadata[StripeAppScope::METADATA_APP] = $priceApp;
         }

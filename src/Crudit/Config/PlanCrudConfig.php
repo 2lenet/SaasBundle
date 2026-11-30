@@ -40,9 +40,11 @@ class PlanCrudConfig extends AbstractReadOnlyCrudConfig
         $intervalCount = Field::new('intervalCount');
         $active = Field::new('active');
         $position = Field::new('position');
+        $perSeat = Field::new('perSeat');
+        $maxSeats = Field::new('maxSeats');
 
         return match ($key) {
-            CrudConfigInterface::INDEX => [$position, $code, $label, $amount, $currency, $interval, $active],
+            CrudConfigInterface::INDEX => [$position, $code, $label, $amount, $currency, $interval, $perSeat, $maxSeats, $active],
             CrudConfigInterface::SHOW => [
                 $code,
                 $label,
@@ -51,6 +53,8 @@ class PlanCrudConfig extends AbstractReadOnlyCrudConfig
                 $currency,
                 $interval,
                 $intervalCount,
+                $perSeat,
+                $maxSeats,
                 $active,
                 $position,
                 Field::new('stripeProductId'),

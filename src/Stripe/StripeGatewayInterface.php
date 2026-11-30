@@ -75,6 +75,13 @@ interface StripeGatewayInterface
     public function retrieveSubscription(string $stripeSubscriptionId): Subscription;
 
     /**
+     * @param array<string, mixed> $params
+     *
+     * @throws ApiErrorException
+     */
+    public function updateSubscription(string $stripeSubscriptionId, array $params): Subscription;
+
+    /**
      * The subscriptions of the Stripe account not canceled (Stripe's default listing), all pages included: the
      * history is left out, so the cost follows the running subscriptions.
      *

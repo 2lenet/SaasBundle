@@ -12,9 +12,11 @@ use Lle\SaasBundle\Entity\Subscription;
 use Lle\SaasBundle\Exception\AlreadySubscribedException;
 use Lle\SaasBundle\Exception\InvalidCheckoutSessionException;
 use Lle\SaasBundle\Exception\PlanNotAvailableException;
+use Lle\SaasBundle\Exception\SeatLimitReachedException;
 use Lle\SaasBundle\Repository\SubscriptionRepository;
 use Lle\SaasBundle\Service\CheckoutService;
 use Lle\SaasBundle\Service\CustomerSynchronizer;
+use Lle\SaasBundle\Service\SeatManager;
 use Lle\SaasBundle\Service\SubscriptionSynchronizer;
 use Lle\SaasBundle\Stripe\StripeAppScope;
 use Lle\SaasBundle\Stripe\StripeGatewayInterface;
@@ -149,6 +151,31 @@ class CheckoutServiceTest extends TestCase
         $this->assertSame($refused, $caught !== null);
     }
 
+    public function testPerSeatPlanStartsWithTheUsersOfTheCustomer(): void
+    {
+        $gateway = $this->createMock(StripeGatewayInterface::class);
+        $gateway->expects($this->once())
+            ->method('createCheckoutSession')
+            ->with($this->callback(static fn (array $params): bool => $params['line_items'] === [['price' => self::STRIPE_PRICE_ID, 'quantity' => 4]]))
+            ->willReturn(Session::constructFrom(['id' => 'cs_1', 'url' => self::SESSION_URL]));
+        $service = $this->service($gateway, seatManager: $this->seats(4));
+
+        $service->createSubscriptionSession($this->customer(self::STRIPE_CUSTOMER_ID), $this->plan(true)->setPerSeat(true), self::SUCCESS_URL, self::CANCEL_URL);
+    }
+
+    public function testPlanAllowingFewerUsersThanTheCustomerHasIsRefused(): void
+    {
+        $gateway = $this->createMock(StripeGatewayInterface::class);
+        $gateway->expects($this->never())->method('createCheckoutSession');
+        $service = $this->service($gateway, seatManager: $this->seats(4));
+        $customer = $this->customer(self::STRIPE_CUSTOMER_ID);
+        $plan = $this->plan(true)->setMaxSeats(3);
+
+        $this->expectException(SeatLimitReachedException::class);
+
+        $service->createSubscriptionSession($customer, $plan, self::SUCCESS_URL, self::CANCEL_URL);
+    }
+
     public function testConfirmSynchronizesTheSubscriptionOfACompletedCheckout(): void
     {
         $stripeSubscription = StripeSubscription::constructFrom(['id' => self::STRIPE_SUBSCRIPTION_ID, 'status' => 'active']);
@@ -246,6 +273,7 @@ class CheckoutServiceTest extends TestCase
         ?SubscriptionRepository $subscriptions = null,
         ?SubscriptionSynchronizer $subscriptionSynchronizer = null,
         ?EntityManagerResetter $entityManagers = null,
+        ?SeatManager $seatManager = null,
     ): CheckoutService {
         return new CheckoutService(
             $gateway,
@@ -254,7 +282,16 @@ class CheckoutServiceTest extends TestCase
             $this->appScope(),
             $subscriptionSynchronizer ?? $this->createStub(SubscriptionSynchronizer::class),
             $entityManagers ?? $this->createStub(EntityManagerResetter::class),
+            $seatManager ?? $this->seats(1),
         );
+    }
+
+    protected function seats(int $users): SeatManager
+    {
+        $seatManager = $this->createStub(SeatManager::class);
+        $seatManager->method('countSeats')->willReturn($users);
+
+        return $seatManager;
     }
 
     /**

@@ -44,6 +44,9 @@ lle_saas:
         webhook_secret: '%env(STRIPE_WEBHOOK_SECRET)%'
         app_id: 'rgaa_checker'                   # identifiant de l'application dans le compte Stripe (voir ci-dessous)
         api_version: '2026-10-29.clover'         # version de l'API Stripe utilisée par le bundle (obligatoire)
+    # seats:
+    #     proration_behavior: create_prorations  # facturation d'un changement de sièges en cours de période
+    #                                            # (create_prorations, always_invoice, none)
 ```
 
 `api_version` est obligatoire : une montée de version du SDK Stripe ne change jamais la version de l'API en silence.
@@ -140,6 +143,9 @@ récurrent portant un **`lookup_key`**, qui devient le `code` du plan côté app
 bin/console lle:saas:plan:sync
 ```
 
+- métadonnées optionnelles du prix : `per_seat` = `true` (offre facturée par utilisateur) et `max_seats` (nombre
+  maximum d'utilisateurs ; une valeur qui n'est pas un entier positif vaut « sans limite »), voir
+  [Tarification par siège](#tarification-par-siège) ;
 - prix sans `lookup_key` : ignoré (signalé par la commande) ;
 - `lookup_key` déplacé sur un nouveau prix : le plan existant est mis à jour ; les abonnements restés sur l'ancien
   prix gardent leur plan (le prix est mémorisé sur l'abonnement) ;
@@ -221,7 +227,8 @@ Accès (les deux conditions) :
   (`Lle\SaasBundle\Security\CustomerBillingVoter`), réutilisable dans l'application.
 
 Réponses : plan inconnu ou inactif → 404 ; client ayant déjà un abonnement en cours, en local **ou dans Stripe**
-(actif, en attente de paiement, impayé, en pause) → 409 (passer par l'espace client) ;
+(actif, en attente de paiement, impayé, en pause) → 409 (passer par l'espace client) ; offre limitée à moins
+d'utilisateurs que le client n'en a → 409 ;
 espace client d'un client inconnu de Stripe → 404. Le client Stripe est créé au premier checkout.
 
 ### Retour de Checkout
@@ -380,6 +387,52 @@ bin/console lle:saas:webhook:replay --failed            # les événements en é
 bin/console lle:saas:webhook:replay evt_1Q...           # un événement, quel que soit son statut
 ```
 
+## Tarification par siège
+
+Un siège = un utilisateur rattaché au client (`SaasUserInterface`). `Lle\SaasBundle\Service\SeatManager` :
+
+```php
+$seatManager->countSeats($customer);          // utilisateurs du client
+$seatManager->getMaxSeats($customer);         // limite de l'offre de l'abonnement en cours (null : aucune)
+$seatManager->canAddSeats($customer, 1);      // true / false
+$seatManager->assertCanAddSeats($customer);   // SeatLimitReachedException au-delà de la limite
+$seatManager->synchronize($customer);         // quantité de l'abonnement Stripe = nombre d'utilisateurs
+```
+
+L'application appelle elle-même ces méthodes (aucun listener automatique) :
+
+```php
+// invitation d'un utilisateur
+$seatManager->assertCanAddSeats($customer);   // avant d'ajouter
+$user->setCustomer($customer);
+$entityManager->flush();
+$seatManager->synchronize($customer);         // après le flush (le compte est lu en base)
+```
+
+- **Limite** (`max_seats` du prix) : contrôlée par `canAddSeats()` / `assertCanAddSeats()`, et au checkout (une offre
+  qui autorise moins d'utilisateurs que le client n'en a déjà → `SeatLimitReachedException`, 409 sur
+  `lle_saas_checkout`). Sans abonnement donnant accès, le bundle n'impose aucune limite.
+- **Facturation** (`per_seat` = `true`) : le checkout démarre à la quantité = nombre d'utilisateurs (1 au moins) ;
+  `synchronize()` compare avec la quantité **dans Stripe** et la met à jour si besoin (prorata selon
+  `lle_saas.seats.proration_behavior`), puis l'abonnement local (`SubscriptionUpdatedEvent`). Elle ne vérifie pas
+  la limite : la facture suit les utilisateurs réellement présents. Retourne `null` si le client n'a pas
+  d'abonnement facturé par siège.
+- **Changement d'offre dans l'espace client Stripe** : ni la limite ni la quantité ne sont vérifiées par Stripe.
+  Ne proposer dans l'espace client que des offres compatibles, et resynchroniser après un changement :
+
+```php
+#[AsEventListener]
+public function __invoke(SubscriptionUpdatedEvent $event): void
+{
+    $customer = $event->getSubscription()->getCustomer();
+    if ($event->hasPlanChanged() && $customer !== null) {
+        $this->seatManager->synchronize($customer);
+    }
+}
+```
+
+Nouvelles colonnes `lle_saas_plan.per_seat` et `max_seats` : générer la migration (`make:migration`).
+
 ## Réserver le service aux abonnés
 
 `SubscriptionChecker` répond pour le Customer de l'utilisateur connecté (ou celui passé en argument). Donnent accès
@@ -530,7 +583,7 @@ clients et factures Stripe) et `StripeApiCall.requestPayload` (nom et email envo
 ## API publique
 
 Utilisables par l'application (stables) : `Contracts\*`, `Entity\*`, `Enum\*`, `Event\*`, `Exception\*`,
-`Repository\*`, `Service\SubscriptionChecker`, `CheckoutService` (dont `confirm()`), `BillingPortalService`, `CustomerSynchronizer`,
+`Repository\*`, `Service\SubscriptionChecker`, `SeatManager`, `CheckoutService` (dont `confirm()`), `BillingPortalService`, `CustomerSynchronizer`,
 `TenantProvider`, `Security\SaasRole`, `SubscriptionVoter`, `CustomerBillingVoter`, `Attribute\IsSubscribed`, `Stripe\StripeGatewayInterface`,
 `StripeApiCallJournalInterface`, `Webhook\StripeEventHandlerInterface`, `StripeEventType`, les routes, les commandes
 et la configuration `lle_saas`.

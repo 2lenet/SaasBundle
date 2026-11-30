@@ -8,6 +8,7 @@ use Lle\SaasBundle\Contracts\CustomerInterface;
 use Lle\SaasBundle\Contracts\SaasUserInterface;
 use Lle\SaasBundle\Controller\BillingController;
 use Lle\SaasBundle\Entity\Customer;
+use Lle\SaasBundle\Service\SeatManager;
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
 
@@ -59,6 +60,17 @@ class Configuration implements ConfigurationInterface
                             ->info('When the customer leaves the billing portal')
                             ->isRequired()
                             ->cannotBeEmpty()
+                        ->end()
+                    ->end()
+                ->end()
+                ->arrayNode('seats')
+                    ->info('Plans billed per seat (metadata "per_seat" of the Stripe price), see SeatManager')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->enumNode('proration_behavior')
+                            ->info('Billing of a change of seats during the period (Stripe "proration_behavior")')
+                            ->values(SeatManager::PRORATION_BEHAVIORS)
+                            ->defaultValue(SeatManager::PRORATION_CREATE)
                         ->end()
                     ->end()
                 ->end()

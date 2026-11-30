@@ -111,6 +111,21 @@ class BillingControllerTest extends WebTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_NOT_FOUND);
     }
 
+    public function testPlanTooSmallForTheAccountIsAConflict(): void
+    {
+        $this->givenPlan(true, maxSeats: 1);
+        $this->login(CustomerRole::Owner, [SaasRole::CUSTOMER_ACTION_CHECKOUT], self::STRIPE_CUSTOMER_ID);
+        $colleague = new User('colleague@acme.test');
+        $colleague->setCustomer($this->entityManager->getRepository(Customer::class)->findAll()[0]);
+        $this->entityManager->persist($colleague);
+        $this->entityManager->flush();
+
+        $this->client->request('POST', self::CHECKOUT_URL);
+
+        $this->assertResponseStatusCodeSame(Response::HTTP_CONFLICT);
+        $this->assertSame([], $this->stripe->getRequests());
+    }
+
     public function testCheckoutOnlyAcceptsPost(): void
     {
         $this->givenPlan(true);
@@ -161,10 +176,10 @@ class BillingControllerTest extends WebTestCase
         }
     }
 
-    protected function givenPlan(bool $active): void
+    protected function givenPlan(bool $active, ?int $maxSeats = null): void
     {
         $plan = new Plan();
-        $plan->setCode('pro')->setLabel('Pro')->setStripeProductId('prod_pro')->setStripePriceId('price_pro')->setActive($active);
+        $plan->setCode('pro')->setLabel('Pro')->setStripeProductId('prod_pro')->setStripePriceId('price_pro')->setActive($active)->setMaxSeats($maxSeats);
         $this->entityManager->persist($plan);
         $this->entityManager->flush();
     }

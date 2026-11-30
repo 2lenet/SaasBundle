@@ -50,6 +50,8 @@ field:
     intervalcount: Interval count
     active: On sale
     position: Order
+    perseat: Billed per user
+    maxseats: Maximum users
     stripeproductid: Stripe product
     stripepriceid: Stripe price
     syncedat: Synchronized at

@@ -14,6 +14,7 @@ use Lle\SaasBundle\Enum\SubscriptionStatus;
 use Lle\SaasBundle\Exception\AlreadySubscribedException;
 use Lle\SaasBundle\Exception\InvalidCheckoutSessionException;
 use Lle\SaasBundle\Exception\PlanNotAvailableException;
+use Lle\SaasBundle\Exception\SeatLimitReachedException;
 use Lle\SaasBundle\Exception\UnknownCustomerException;
 use Lle\SaasBundle\Repository\SubscriptionRepository;
 use Lle\SaasBundle\Stripe\StripeAppScope;
@@ -29,6 +30,7 @@ use Stripe\Subscription as StripeSubscription;
  *
  * The local subscription is not created when the session is opened: it comes from the webhooks once the payment is
  * confirmed, or from confirm() on the success page (the customer often comes back before the webhook).
+ * A plan billed per seat starts with the users of the customer; a plan allowing fewer users is refused.
  * One subscription per customer: refused while one is running, locally or in Stripe (two tabs can still both open a
  * session before paying: enable "limit customers to one subscription" in the Stripe Checkout settings).
  */
@@ -37,6 +39,7 @@ class CheckoutService
     public const MODE_SUBSCRIPTION = 'subscription';
     public const METADATA_PLAN_CODE = 'lle_saas_plan_code';
     public const SESSION_ID_QUERY = 'session_id={CHECKOUT_SESSION_ID}';
+    /** Quantity of a plan not billed per seat. */
     public const QUANTITY = 1;
 
     public function __construct(
@@ -46,6 +49,7 @@ class CheckoutService
         protected StripeAppScope $appScope,
         protected SubscriptionSynchronizer $subscriptionSynchronizer,
         protected EntityManagerResetter $entityManagers,
+        protected SeatManager $seatManager,
     ) {
     }
 
@@ -53,6 +57,7 @@ class CheckoutService
      * @param string $successUrl absolute URL; the Checkout session id is appended as "session_id"
      *
      * @throws PlanNotAvailableException
+     * @throws SeatLimitReachedException the plan allows fewer users than the customer has
      * @throws AlreadySubscribedException
      * @throws ApiErrorException
      */
@@ -64,6 +69,11 @@ class CheckoutService
     ): Session {
         if (!$plan->isActive()) {
             throw new PlanNotAvailableException();
+        }
+        $seats = $this->seatManager->countSeats($customer);
+        $maxSeats = $plan->getMaxSeats();
+        if ($maxSeats !== null && $seats > $maxSeats) {
+            throw new SeatLimitReachedException($maxSeats, $seats);
         }
         if ($this->subscriptionRepository->findAccessGrantingForCustomer($customer) !== []) {
             throw new AlreadySubscribedException();
@@ -84,7 +94,10 @@ class CheckoutService
             'mode' => self::MODE_SUBSCRIPTION,
             StripeGatewayInterface::PARAM_CUSTOMER => $customer->getStripeCustomerId(),
             'client_reference_id' => (string) $customer->getId(),
-            'line_items' => [['price' => $plan->getStripePriceId(), 'quantity' => self::QUANTITY]],
+            'line_items' => [[
+                'price' => $plan->getStripePriceId(),
+                'quantity' => $plan->isPerSeat() ? max(SeatManager::MIN_SEATS, $seats) : self::QUANTITY,
+            ]],
             'success_url' => $this->withSessionId($successUrl),
             'cancel_url' => $cancelUrl,
             'metadata' => $metadata,

@@ -8,6 +8,7 @@ use Lle\SaasBundle\Contracts\CustomerInterface;
 use Lle\SaasBundle\Exception\AlreadySubscribedException;
 use Lle\SaasBundle\Exception\NoStripeCustomerException;
 use Lle\SaasBundle\Exception\PlanNotAvailableException;
+use Lle\SaasBundle\Exception\SeatLimitReachedException;
 use Lle\SaasBundle\Repository\PlanRepository;
 use Lle\SaasBundle\Security\CustomerBillingVoter;
 use Lle\SaasBundle\Security\SaasRole;
@@ -73,7 +74,7 @@ class BillingController extends AbstractController
             );
         } catch (PlanNotAvailableException $exception) {
             throw $this->createNotFoundException($exception->getMessage(), $exception);
-        } catch (AlreadySubscribedException $exception) {
+        } catch (AlreadySubscribedException | SeatLimitReachedException $exception) {
             throw new ConflictHttpException($exception->getMessage(), $exception);
         }
 
