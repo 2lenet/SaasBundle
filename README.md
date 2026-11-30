@@ -223,7 +223,43 @@ Accès (les deux conditions) :
 Réponses : plan inconnu ou inactif → 404 ; client ayant déjà un abonnement en cours, en local **ou dans Stripe**
 (actif, en attente de paiement, impayé, en pause) → 409 (passer par l'espace client) ;
 espace client d'un client inconnu de Stripe → 404. Le client Stripe est créé au premier checkout.
-L'abonnement local n'est **pas** créé au retour de Checkout : il arrive par les webhooks (ci-dessous).
+
+### Retour de Checkout
+
+Le client revient souvent sur `checkout_success` **avant** le webhook. `CheckoutService::confirm()` lit la session
+Checkout et synchronise l'abonnement tout de suite, sans attendre le webhook ni faire de polling :
+
+```php
+use Lle\SaasBundle\Exception\InvalidCheckoutSessionException;
+use Lle\SaasBundle\Service\CheckoutService;
+use Lle\SaasBundle\Service\TenantProvider;
+
+#[Route('/billing/success', name: 'app_billing_success')]
+public function success(Request $request, CheckoutService $checkoutService, TenantProvider $tenantProvider): Response
+{
+    $customer = $tenantProvider->getCurrentCustomer() ?? throw $this->createAccessDeniedException();
+    $sessionId = (string) $request->query->get('session_id');
+
+    try {
+        $subscription = $checkoutService->confirm($customer, $sessionId);
+    } catch (InvalidCheckoutSessionException) {
+        throw $this->createNotFoundException();
+    }
+
+    // null : paiement pas encore confirmé (moyen de paiement asynchrone) → page « paiement en cours »
+    return $this->render('billing/success.html.twig', ['subscription' => $subscription]);
+}
+```
+
+- Le `session_id` vient de l'URL : la session doit être un checkout d'abonnement **de ce client**, ouvert par **cette
+  application** ; sinon, ou si elle n'existe pas, `InvalidCheckoutSessionException` (→ 404).
+- Retour : l'abonnement local (son statut dit s'il donne accès), ou `null` tant que le checkout n'est pas terminé.
+- Les événements (`SubscriptionActivatedEvent`…) sont déclenchés **une fois** : le webhook qui arrive ensuite ne trouve
+  plus rien à changer.
+- À appeler en **début** de contrôleur : la synchronisation fait un `flush()`, et un conflit avec le webhook qui
+  synchronise le même abonnement au même instant réinitialise le gestionnaire d'entités avant un second essai.
+
+Sans `confirm()`, l'abonnement local arrive par les webhooks (ci-dessous).
 
 Deux onglets de checkout ouverts avant tout paiement restent possibles : activer aussi, dans Stripe (Paramètres →
 Checkout), **« Limiter les clients à un abonnement »**.
@@ -475,7 +511,7 @@ clients et factures Stripe) et `StripeApiCall.requestPayload` (nom et email envo
 ## API publique
 
 Utilisables par l'application (stables) : `Contracts\*`, `Entity\*`, `Enum\*`, `Event\*`, `Exception\*`,
-`Repository\*`, `Service\SubscriptionChecker`, `CheckoutService`, `BillingPortalService`, `CustomerSynchronizer`,
+`Repository\*`, `Service\SubscriptionChecker`, `CheckoutService` (dont `confirm()`), `BillingPortalService`, `CustomerSynchronizer`,
 `TenantProvider`, `Security\SaasRole`, `SubscriptionVoter`, `CustomerBillingVoter`, `Attribute\IsSubscribed`, `Stripe\StripeGatewayInterface`,
 `StripeApiCallJournalInterface`, `Webhook\StripeEventHandlerInterface`, `StripeEventType`, les routes, les commandes
 et la configuration `lle_saas`.

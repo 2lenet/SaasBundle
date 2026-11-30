@@ -173,6 +173,26 @@ class StripeGatewayTest extends TestCase
         $this->assertSame(self::STRIPE_CUSTOMER_ID, $call->getStripeCustomerId());
     }
 
+    public function testRetrieveCheckoutSessionIsJournaledWithItsCustomer(): void
+    {
+        $this->httpClient->queue([
+            'id' => 'cs_test_1',
+            'object' => 'checkout.session',
+            'status' => 'complete',
+            'customer' => self::STRIPE_CUSTOMER_ID,
+        ]);
+        $gateway = $this->gateway();
+
+        $session = $gateway->retrieveCheckoutSession('cs_test_1');
+
+        $this->assertSame('complete', $session->status);
+        $this->assertStringEndsWith('/v1/checkout/sessions/cs_test_1', $this->httpClient->getRequests()[0]['url']);
+        $call = $this->journal->calls[0];
+        $this->assertSame(StripeGateway::OPERATION_CHECKOUT_SESSIONS_RETRIEVE, $call->getOperation());
+        $this->assertSame('cs_test_1', $call->getResourceId());
+        $this->assertSame(self::STRIPE_CUSTOMER_ID, $call->getStripeCustomerId());
+    }
+
     public function testCreateBillingPortalSessionIsJournaled(): void
     {
         $this->httpClient->queue([

@@ -15,6 +15,7 @@ use Lle\SaasBundle\Service\SubscriptionReconciler;
 use Lle\SaasBundle\Service\SubscriptionSynchronizer;
 use Lle\SaasBundle\Stripe\StripeAppScope;
 use Lle\SaasBundle\Stripe\StripeGatewayInterface;
+use Lle\SaasBundle\Stripe\StripeObjects;
 use Lle\SaasBundle\Tests\Entity\CustomerTest;
 use Lle\SaasBundle\Tests\Fixtures\Stripe\StripeEventPayload;
 use Lle\SaasBundle\Tests\Kernel\TestKernel;
@@ -146,7 +147,7 @@ class SubscriptionReconcilerTest extends DatabaseTestCase
         $gateway->method('listNonCanceledSubscriptions')->willReturn($stripeSubscriptions);
         $gateway->method('retrieveSubscription')->willReturnCallback(
             static fn (string $stripeSubscriptionId): StripeSubscription => $retrievable[$stripeSubscriptionId]
-                ?? throw InvalidRequestException::factory('No such subscription', 404, null, null, null, SubscriptionReconciler::RESOURCE_MISSING),
+                ?? throw InvalidRequestException::factory('No such subscription', 404, null, null, null, StripeObjects::ERROR_RESOURCE_MISSING),
         );
 
         return new SubscriptionReconciler(

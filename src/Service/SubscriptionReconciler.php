@@ -12,6 +12,7 @@ use Lle\SaasBundle\Repository\CustomerRepository;
 use Lle\SaasBundle\Repository\SubscriptionRepository;
 use Lle\SaasBundle\Stripe\StripeAppScope;
 use Lle\SaasBundle\Stripe\StripeGatewayInterface;
+use Lle\SaasBundle\Stripe\StripeObjects;
 use Stripe\Customer as StripeCustomer;
 use Stripe\Exception\ApiErrorException;
 use Stripe\Exception\InvalidRequestException;
@@ -32,9 +33,6 @@ use Throwable;
  */
 class SubscriptionReconciler
 {
-    /** Stripe error code of an object that does not exist. */
-    public const RESOURCE_MISSING = 'resource_missing';
-
     public function __construct(
         protected StripeGatewayInterface $gateway,
         protected SubscriptionRepository $subscriptionRepository,
@@ -72,7 +70,7 @@ class SubscriptionReconciler
             try {
                 $stripeSubscription = $this->gateway->retrieveSubscription($stripeSubscriptionId);
             } catch (InvalidRequestException $exception) {
-                if ($exception->getStripeCode() === self::RESOURCE_MISSING) {
+                if ($exception->getStripeCode() === StripeObjects::ERROR_RESOURCE_MISSING) {
                     $report->addOrphan($stripeSubscriptionId);
                 } else {
                     $report->addFailed($stripeSubscriptionId, $exception->getMessage());

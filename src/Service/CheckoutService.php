@@ -4,21 +4,31 @@ declare(strict_types=1);
 
 namespace Lle\SaasBundle\Service;
 
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\ORM\OptimisticLockException;
 use Lle\SaasBundle\Contracts\CustomerInterface;
+use Lle\SaasBundle\Doctrine\EntityManagerResetter;
 use Lle\SaasBundle\Entity\Plan;
+use Lle\SaasBundle\Entity\Subscription;
 use Lle\SaasBundle\Enum\SubscriptionStatus;
 use Lle\SaasBundle\Exception\AlreadySubscribedException;
+use Lle\SaasBundle\Exception\InvalidCheckoutSessionException;
 use Lle\SaasBundle\Exception\PlanNotAvailableException;
+use Lle\SaasBundle\Exception\UnknownCustomerException;
 use Lle\SaasBundle\Repository\SubscriptionRepository;
 use Lle\SaasBundle\Stripe\StripeAppScope;
 use Lle\SaasBundle\Stripe\StripeGatewayInterface;
+use Lle\SaasBundle\Stripe\StripeObjects;
 use Stripe\Checkout\Session;
 use Stripe\Exception\ApiErrorException;
+use Stripe\Exception\InvalidRequestException;
+use Stripe\Subscription as StripeSubscription;
 
 /**
  * Opens a Stripe Checkout session to subscribe a customer to a plan.
  *
- * The local subscription is not created here: it comes from the webhooks once the payment is confirmed.
+ * The local subscription is not created when the session is opened: it comes from the webhooks once the payment is
+ * confirmed, or from confirm() on the success page (the customer often comes back before the webhook).
  * One subscription per customer: refused while one is running, locally or in Stripe (two tabs can still both open a
  * session before paying: enable "limit customers to one subscription" in the Stripe Checkout settings).
  */
@@ -34,6 +44,8 @@ class CheckoutService
         protected CustomerSynchronizer $customerSynchronizer,
         protected SubscriptionRepository $subscriptionRepository,
         protected StripeAppScope $appScope,
+        protected SubscriptionSynchronizer $subscriptionSynchronizer,
+        protected EntityManagerResetter $entityManagers,
     ) {
     }
 
@@ -78,6 +90,71 @@ class CheckoutService
             'metadata' => $metadata,
             'subscription_data' => ['metadata' => $metadata],
         ]);
+    }
+
+    /**
+     * On the success page (route "checkout_success", ?session_id=...): synchronizes at once the subscription of a
+     * completed checkout, without waiting for the webhook. The webhook arriving next finds nothing to change: the
+     * lifecycle events (SubscriptionActivatedEvent...) are dispatched once, here.
+     *
+     * The session id comes from the URL: the session must be a subscription checkout of this customer, opened by this
+     * application.
+     *
+     * Call it at the start of the controller: it flushes the entity manager, and a conflict with the webhook
+     * synchronizing the same subscription at the same moment resets it before the second try.
+     *
+     * @return Subscription|null the local subscription (its status tells the access), or null while the checkout is
+     *                           not complete
+     *
+     * @throws InvalidCheckoutSessionException
+     * @throws UnknownCustomerException
+     * @throws ApiErrorException
+     */
+    public function confirm(CustomerInterface $customer, string $sessionId): ?Subscription
+    {
+        $session = $this->retrieveSessionOf($customer, $sessionId);
+        $subscription = $session->subscription;
+        $stripeSubscriptionId = $subscription instanceof StripeSubscription ? $subscription->id : $subscription;
+        if ($session->status !== Session::STATUS_COMPLETE || $stripeSubscriptionId === null) {
+            return null;
+        }
+
+        $stripeSubscription = $this->gateway->retrieveSubscription($stripeSubscriptionId);
+        try {
+            return $this->subscriptionSynchronizer->synchronize($stripeSubscription);
+        } catch (UniqueConstraintViolationException | OptimisticLockException) {
+            // the webhook synchronized it meanwhile: the closed entity manager is reset, the subscription read again
+            $this->entityManagers->openManagerFor(Subscription::class);
+
+            return $this->subscriptionSynchronizer->synchronize($stripeSubscription);
+        }
+    }
+
+    /**
+     * @throws InvalidCheckoutSessionException
+     * @throws ApiErrorException
+     */
+    protected function retrieveSessionOf(CustomerInterface $customer, string $sessionId): Session
+    {
+        try {
+            $session = $this->gateway->retrieveCheckoutSession($sessionId);
+        } catch (InvalidRequestException $exception) {
+            if ($exception->getStripeCode() === StripeObjects::ERROR_RESOURCE_MISSING) {
+                throw new InvalidCheckoutSessionException($sessionId, $exception);
+            }
+
+            throw $exception;
+        }
+
+        if (
+            $session->mode !== self::MODE_SUBSCRIPTION
+            || !$this->appScope->owns($session->metadata)
+            || $session->client_reference_id !== (string) $customer->getId()
+        ) {
+            throw new InvalidCheckoutSessionException($sessionId);
+        }
+
+        return $session;
     }
 
     /**

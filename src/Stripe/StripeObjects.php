@@ -19,6 +19,8 @@ final class StripeObjects
     public const CUSTOMER_OBJECT = 'customer';
     /** Field holding the Stripe customer (id or expanded object) of a subscription, invoice, session... */
     public const CUSTOMER_FIELD = 'customer';
+    /** Error code of a request on an object that does not exist. */
+    public const ERROR_RESOURCE_MISSING = 'resource_missing';
 
     private function __construct()
     {

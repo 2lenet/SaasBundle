@@ -23,6 +23,7 @@ class StripeGateway implements StripeGatewayInterface
     public const OPERATION_CUSTOMERS_RETRIEVE = 'customers.retrieve';
     public const OPERATION_PRICES_LIST = 'prices.all';
     public const OPERATION_CHECKOUT_SESSIONS_CREATE = 'checkout.sessions.create';
+    public const OPERATION_CHECKOUT_SESSIONS_RETRIEVE = 'checkout.sessions.retrieve';
     public const OPERATION_BILLING_PORTAL_SESSIONS_CREATE = 'billing_portal.sessions.create';
     public const OPERATION_SUBSCRIPTIONS_RETRIEVE = 'subscriptions.retrieve';
     public const OPERATION_SUBSCRIPTIONS_LIST = 'subscriptions.all';
@@ -114,6 +115,15 @@ class StripeGateway implements StripeGatewayInterface
             $params,
             fn (): CheckoutSession => $this->client->checkout->sessions->create($params),
             $this->stripeCustomerId($params),
+        );
+    }
+
+    public function retrieveCheckoutSession(string $sessionId): CheckoutSession
+    {
+        return $this->recorder->record(
+            self::OPERATION_CHECKOUT_SESSIONS_RETRIEVE,
+            [self::PARAM_ID => $sessionId],
+            fn (): CheckoutSession => $this->client->checkout->sessions->retrieve($sessionId),
         );
     }
 

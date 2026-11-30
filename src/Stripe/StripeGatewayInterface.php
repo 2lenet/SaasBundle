@@ -58,6 +58,11 @@ interface StripeGatewayInterface
     public function createCheckoutSession(array $params): CheckoutSession;
 
     /**
+     * @throws ApiErrorException
+     */
+    public function retrieveCheckoutSession(string $sessionId): CheckoutSession;
+
+    /**
      * @param array<string, mixed> $params
      *
      * @throws ApiErrorException
