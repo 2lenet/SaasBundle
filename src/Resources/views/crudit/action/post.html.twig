@@ -1,0 +1,8 @@
+{# Action of a show page changing data: POST with a CSRF token whose id is the route of the action. #}
+<form method="post" action="{{ path(action.path.route, params) }}" class="d-inline">
+    <input type="hidden" name="_token" value="{{ csrf_token(action.path.route) }}">
+    <button type="submit" class="{{ action.cssClass ?? 'btn btn-sm btn-warning ms-1 crudit-action' }}"{% if disabled %} disabled{% endif %}>
+        {%- if action.icon %}<i class="{{ action.icon.cssClass }}"></i> {% endif -%}
+        {%- if not action.hideLabel %}{{ action.label|trans(domain=view.config.translation_domain) }}{% endif -%}
+    </button>
+</form>

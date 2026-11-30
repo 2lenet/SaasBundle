@@ -29,6 +29,7 @@ class SaasMenuProviderTest extends TestCase
             $links[(string) $child->getPath()?->getRoute()] = $child->getRole();
         }
         $this->assertSame([
+            'lle_saas_crudit_customer_index' => 'ROLE_SAAS_CUSTOMER_INDEX',
             'lle_saas_crudit_subscription_index' => 'ROLE_SAAS_SUBSCRIPTION_INDEX',
             'lle_saas_crudit_plan_index' => 'ROLE_SAAS_PLAN_INDEX',
             'lle_saas_crudit_stripeevent_index' => 'ROLE_SAAS_STRIPEEVENT_INDEX',

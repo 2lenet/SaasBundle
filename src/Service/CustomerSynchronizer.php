@@ -9,10 +9,11 @@ use Lle\SaasBundle\Contracts\CustomerInterface;
 use Lle\SaasBundle\Exception\CustomerNotPersistedException;
 use Lle\SaasBundle\Stripe\StripeAppScope;
 use Lle\SaasBundle\Stripe\StripeGatewayInterface;
+use Lle\SaasBundle\Stripe\StripeObjects;
 use Stripe\Exception\ApiErrorException;
 
 /**
- * Creates or updates the Stripe customer matching a local customer.
+ * Creates or updates the Stripe customer matching a local customer, or reads back what Stripe owns (pullFromStripe).
  *
  * Creation is safe against a double submit (two tabs, double click) without holding a transaction or a lock during
  * the Stripe call:
@@ -52,6 +53,29 @@ class CustomerSynchronizer
         $customer->setStripeCustomerId($stripeCustomerId);
 
         $this->gateway->updateCustomer($stripeCustomerId, $this->params($customer, $customerId));
+    }
+
+    /**
+     * Reads the Stripe customer and copies what Stripe owns: the billing email (changed in the customer portal), or
+     * the unlink of a Stripe customer deleted meanwhile. The name belongs to the application and is not copied.
+     * Flushed.
+     *
+     * @throws ApiErrorException
+     */
+    public function pullFromStripe(CustomerInterface $customer): void
+    {
+        $stripeCustomerId = $customer->getStripeCustomerId();
+        if ($stripeCustomerId === null) {
+            return;
+        }
+
+        $stripeCustomer = $this->gateway->retrieveCustomer($stripeCustomerId);
+        if (StripeObjects::isDeleted($stripeCustomer)) {
+            $customer->setStripeCustomerId(null);
+        } elseif ($stripeCustomer->email !== null && $stripeCustomer->email !== '') {
+            $customer->setBillingEmail($stripeCustomer->email);
+        }
+        $this->entityManager->flush();
     }
 
     /**

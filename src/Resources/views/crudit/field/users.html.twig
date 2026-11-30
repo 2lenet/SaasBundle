@@ -1,0 +1,8 @@
+{# Users of a customer (entity of the application): identifier, or the user as a string. #}
+{% if value is not empty %}
+    <ul class="list-unstyled mb-0">
+        {% for user in value %}
+            <li>{{ user.userIdentifier is defined ? user.userIdentifier : user }}{% if user.customerRole is defined and user.customerRole %} ({{ ('enum.' ~ user.customerRole.value)|trans(domain='LleSaasBundle') }}){% endif %}</li>
+        {% endfor %}
+    </ul>
+{% endif %}

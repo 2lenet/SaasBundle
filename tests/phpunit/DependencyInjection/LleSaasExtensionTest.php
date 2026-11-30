@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Lle\SaasBundle\Tests\DependencyInjection;
 
 use Lle\SaasBundle\Contracts\CustomerInterface;
+use Lle\SaasBundle\Controller\Crudit\CustomerController;
 use Lle\SaasBundle\Controller\Crudit\PlanController;
+use Lle\SaasBundle\Crudit\Config\CustomerCrudConfig;
 use Lle\SaasBundle\Crudit\Config\PlanCrudConfig;
+use Lle\SaasBundle\Crudit\Datasource\CustomerDatasource;
 use Lle\SaasBundle\Crudit\CrudMenu\SaasMenuProvider;
 use Lle\SaasBundle\Contracts\SaasUserInterface;
 use Lle\SaasBundle\DependencyInjection\LleSaasExtension;
@@ -85,6 +88,9 @@ class LleSaasExtensionTest extends TestCase
         $this->assertTrue($withCrudit->hasDefinition(PlanCrudConfig::class));
         $this->assertTrue($withCrudit->hasDefinition(SaasMenuProvider::class));
         $this->assertTrue($withCrudit->getDefinition(PlanController::class)->hasTag('controller.service_arguments'));
+        $this->assertTrue($withCrudit->hasDefinition(CustomerCrudConfig::class));
+        $this->assertTrue($withCrudit->hasDefinition(CustomerDatasource::class));
+        $this->assertTrue($withCrudit->getDefinition(CustomerController::class)->hasTag('controller.service_arguments'));
     }
 
     public function testTwigFunctionsAreRegisteredOnlyWithTheTwigBundle(): void

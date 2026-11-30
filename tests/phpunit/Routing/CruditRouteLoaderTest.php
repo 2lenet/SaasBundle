@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Lle\SaasBundle\Tests\Routing;
 
+use Lle\SaasBundle\Controller\Crudit\CustomerController;
+use Lle\SaasBundle\Controller\Crudit\StripeEventController;
+use Lle\SaasBundle\Controller\Crudit\SubscriptionController;
+use Lle\SaasBundle\Crudit\Config\CustomerCrudConfig;
 use Lle\SaasBundle\Crudit\Config\PlanCrudConfig;
 use Lle\SaasBundle\Crudit\Config\StripeApiCallCrudConfig;
 use Lle\SaasBundle\Crudit\Config\StripeEventCrudConfig;
@@ -32,6 +36,7 @@ class CruditRouteLoaderTest extends TestCase
         yield 'subscription' => [SubscriptionCrudConfig::SCREEN];
         yield 'stripe event' => [StripeEventCrudConfig::SCREEN];
         yield 'stripe api call' => [StripeApiCallCrudConfig::SCREEN];
+        yield 'customer' => [CustomerCrudConfig::SCREEN];
     }
 
     #[DataProvider('screens')]
@@ -46,6 +51,26 @@ class CruditRouteLoaderTest extends TestCase
         foreach (self::REMOVED as $action) {
             $this->assertNull($routes->get($rootRoute . '_' . $action), $rootRoute . '_' . $action);
         }
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function postActions(): iterable
+    {
+        yield 'replay a webhook' => [StripeEventController::ROUTE_REPLAY];
+        yield 'resync a subscription' => [SubscriptionController::ROUTE_RESYNC];
+        yield 'resync a customer' => [CustomerController::ROUTE_RESYNC];
+    }
+
+    #[DataProvider('postActions')]
+    public function testActionsOfTheShowPagesArePostOnly(string $routeName): void
+    {
+        $route = $this->load(true)->get($routeName);
+
+        $this->assertNotNull($route, $routeName);
+        $this->assertSame(['POST'], $route->getMethods());
+        $this->assertStringContainsString('{id}', $route->getPath());
     }
 
     public function testNoRouteWithoutCrudit(): void

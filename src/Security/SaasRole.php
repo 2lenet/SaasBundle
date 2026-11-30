@@ -11,6 +11,12 @@ final class SaasRole
 {
     public const CUSTOMER_ACTION_CHECKOUT = 'ROLE_SAAS_CUSTOMER_ACTION_CHECKOUT';
     public const CUSTOMER_ACTION_BILLINGPORTAL = 'ROLE_SAAS_CUSTOMER_ACTION_BILLINGPORTAL';
+    /** Back-office (Crudit): read the customer again from Stripe. */
+    public const CUSTOMER_ACTION_RESYNC = 'ROLE_SAAS_CUSTOMER_ACTION_RESYNC';
+    /** Back-office (Crudit): read the subscription again from Stripe. */
+    public const SUBSCRIPTION_ACTION_RESYNC = 'ROLE_SAAS_SUBSCRIPTION_ACTION_RESYNC';
+    /** Back-office (Crudit): process a received webhook again. */
+    public const STRIPEEVENT_ACTION_REPLAY = 'ROLE_SAAS_STRIPEEVENT_ACTION_REPLAY';
 
     /** Prefix of the label keys. */
     public const LABEL_PREFIX = 'credential.saas.';
@@ -22,6 +28,9 @@ final class SaasRole
     public const LABELS = [
         self::CUSTOMER_ACTION_CHECKOUT => self::LABEL_PREFIX . 'customer_action_checkout',
         self::CUSTOMER_ACTION_BILLINGPORTAL => self::LABEL_PREFIX . 'customer_action_billingportal',
+        self::CUSTOMER_ACTION_RESYNC => self::LABEL_PREFIX . 'customer_action_resync',
+        self::SUBSCRIPTION_ACTION_RESYNC => self::LABEL_PREFIX . 'subscription_action_resync',
+        self::STRIPEEVENT_ACTION_REPLAY => self::LABEL_PREFIX . 'stripeevent_action_replay',
     ];
 
     private function __construct()

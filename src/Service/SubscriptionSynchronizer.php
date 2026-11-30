@@ -26,6 +26,7 @@ use Lle\SaasBundle\Stripe\StripeTime;
 use Monolog\Attribute\WithMonologChannel;
 use Psr\Log\LoggerInterface;
 use Stripe\Customer as StripeCustomer;
+use Stripe\Exception\ApiErrorException;
 use Stripe\Price;
 use Stripe\StripeObject;
 use Stripe\Subscription as StripeSubscription;
@@ -92,6 +93,18 @@ class SubscriptionSynchronizer
         $this->dispatchLifecycleEvents($subscription, $previousStatus, $previousPlan, $changed);
 
         return $subscription;
+    }
+
+    /**
+     * Reads the subscription again from Stripe and synchronizes it (back-office action, lost webhook).
+     *
+     * @throws ApiErrorException
+     * @throws ForeignStripeObjectException
+     * @throws UnknownCustomerException
+     */
+    public function resynchronize(Subscription $subscription): Subscription
+    {
+        return $this->synchronize($this->gateway->retrieveSubscription((string) $subscription->getStripeSubscriptionId()));
     }
 
     protected function hydrate(Subscription $subscription, StripeSubscription $stripeSubscription, bool $isNew): void

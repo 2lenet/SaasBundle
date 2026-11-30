@@ -5,21 +5,33 @@ declare(strict_types=1);
 namespace Lle\SaasBundle\Crudit\Config;
 
 use Lle\CruditBundle\Contracts\CrudConfigInterface;
+use Lle\CruditBundle\Dto\Action\ItemAction;
 use Lle\CruditBundle\Dto\Field\Field;
 use Lle\SaasBundle\Crudit\Datasource\SubscriptionDatasource;
+use Lle\SaasBundle\Security\SaasRole;
 
 /**
- * Local copy of the Stripe subscriptions (webhooks, lle:saas:reconcile): changed in Stripe, not here.
+ * Local copy of the Stripe subscriptions (webhooks, lle:saas:reconcile): changed in Stripe, not here; read again
+ * from Stripe by the "resync" action.
  *
  * @internal not part of the public API of the bundle: may change without notice
  */
 class SubscriptionCrudConfig extends AbstractReadOnlyCrudConfig
 {
+    public const ACTION_RESYNC = 'resync';
     public const SCREEN = 'SUBSCRIPTION';
 
     public function __construct(SubscriptionDatasource $datasource)
     {
         $this->datasource = $datasource;
+    }
+
+    /**
+     * @return array<string, ItemAction>
+     */
+    public function getShowActions(): array
+    {
+        return parent::getShowActions() + [self::ACTION_RESYNC => $this->postAction(self::ACTION_RESYNC, SaasRole::SUBSCRIPTION_ACTION_RESYNC, 'sync')];
     }
 
     protected function getScreen(): string

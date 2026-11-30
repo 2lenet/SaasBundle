@@ -10,6 +10,7 @@ use Lle\CruditBundle\Dto\Icon;
 use Lle\CruditBundle\Dto\Layout\LinkElement;
 use Lle\CruditBundle\Dto\Path;
 use Lle\SaasBundle\Crudit\Config\AbstractReadOnlyCrudConfig;
+use Lle\SaasBundle\Crudit\Config\CustomerCrudConfig;
 use Lle\SaasBundle\Crudit\Config\PlanCrudConfig;
 use Lle\SaasBundle\Crudit\Config\StripeApiCallCrudConfig;
 use Lle\SaasBundle\Crudit\Config\StripeEventCrudConfig;
@@ -32,6 +33,7 @@ class SaasMenuProvider implements MenuProviderInterface
     public const ICON = 'credit-card';
     public const INDEX_SUFFIX = '_index';
     public const ENTRIES = [
+        CustomerCrudConfig::SCREEN => 'users',
         SubscriptionCrudConfig::SCREEN => 'list',
         PlanCrudConfig::SCREEN => 'tags',
         StripeEventCrudConfig::SCREEN => 'satellite-dish',

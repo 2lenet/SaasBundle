@@ -20,6 +20,7 @@ class CustomerSynchronizerTest extends DatabaseTestCase
     public const STRIPE_CUSTOMER_ID = 'cus_sync';
     public const BILLING_EMAIL = 'billing@acme.test';
     public const OTHER_STRIPE_CUSTOMER_ID = 'cus_other_request';
+    public const NEW_BILLING_EMAIL = 'accounting@acme.test';
 
     public function testCreatesTheStripeCustomerWithStableParamsThenSetsItsNameAndEmail(): void
     {
@@ -152,6 +153,46 @@ class CustomerSynchronizerTest extends DatabaseTestCase
         $this->expectException(CustomerNotPersistedException::class);
 
         $synchronizer->synchronize($customer);
+    }
+
+    public function testPullFromStripeCopiesTheBillingEmailOfTheStripeCustomer(): void
+    {
+        $customer = $this->givenCustomer();
+        $customer->setStripeCustomerId(self::STRIPE_CUSTOMER_ID);
+        $gateway = $this->createMock(StripeGatewayInterface::class);
+        $gateway->expects($this->once())
+            ->method('retrieveCustomer')
+            ->with(self::STRIPE_CUSTOMER_ID)
+            ->willReturn(StripeCustomer::constructFrom(['id' => self::STRIPE_CUSTOMER_ID, 'email' => self::NEW_BILLING_EMAIL]));
+
+        $this->synchronizer($gateway)->pullFromStripe($customer);
+
+        $this->assertSame(self::NEW_BILLING_EMAIL, $customer->getBillingEmail());
+        $this->assertSame(CustomerTest::CUSTOMER_NAME, $customer->getName());
+    }
+
+    public function testPullFromStripeUnlinksADeletedStripeCustomer(): void
+    {
+        $customer = $this->givenCustomer();
+        $customer->setStripeCustomerId(self::STRIPE_CUSTOMER_ID);
+        $gateway = $this->createStub(StripeGatewayInterface::class);
+        $gateway->method('retrieveCustomer')->willReturn(StripeCustomer::constructFrom(['id' => self::STRIPE_CUSTOMER_ID, 'deleted' => true]));
+
+        $this->synchronizer($gateway)->pullFromStripe($customer);
+
+        $this->assertNull($customer->getStripeCustomerId());
+        $this->assertSame(self::BILLING_EMAIL, $customer->getBillingEmail());
+    }
+
+    public function testPullFromStripeIgnoresACustomerNotLinkedToStripe(): void
+    {
+        $customer = $this->givenCustomer();
+        $gateway = $this->createMock(StripeGatewayInterface::class);
+        $gateway->expects($this->never())->method('retrieveCustomer');
+
+        $this->synchronizer($gateway)->pullFromStripe($customer);
+
+        $this->assertNull($customer->getStripeCustomerId());
     }
 
     protected function synchronizer(StripeGatewayInterface $gateway): CustomerSynchronizer

@@ -8,12 +8,19 @@ use Doctrine\ORM\EntityManagerInterface;
 use Lle\CruditBundle\Contracts\CrudConfigInterface;
 use Lle\CruditBundle\Filter\FilterState;
 use Lle\CruditBundle\Filter\FilterType\ChoiceFilterType;
+use Lle\SaasBundle\Controller\Crudit\AbstractReadOnlyCrudController;
+use Lle\SaasBundle\Controller\Crudit\CustomerController;
+use Lle\SaasBundle\Controller\Crudit\StripeEventController;
+use Lle\SaasBundle\Controller\Crudit\SubscriptionController;
 use Lle\SaasBundle\Crudit\Config\AbstractReadOnlyCrudConfig;
+use Lle\SaasBundle\Crudit\Config\CustomerCrudConfig;
 use Lle\SaasBundle\Crudit\Config\PlanCrudConfig;
 use Lle\SaasBundle\Crudit\Config\StripeApiCallCrudConfig;
 use Lle\SaasBundle\Crudit\Config\StripeEventCrudConfig;
 use Lle\SaasBundle\Crudit\Config\SubscriptionCrudConfig;
 use Lle\SaasBundle\Crudit\CrudMenu\SaasMenuProvider;
+use Lle\SaasBundle\Crudit\Datasource\CustomerDatasource;
+use Lle\SaasBundle\Crudit\Datasource\Filterset\CustomerFilterSet;
 use Lle\SaasBundle\Crudit\Datasource\Filterset\StripeApiCallFilterSet;
 use Lle\SaasBundle\Crudit\Datasource\Filterset\StripeEventFilterSet;
 use Lle\SaasBundle\Crudit\Datasource\Filterset\SubscriptionFilterSet;
@@ -21,6 +28,7 @@ use Lle\SaasBundle\Crudit\Datasource\PlanDatasource;
 use Lle\SaasBundle\Crudit\Datasource\StripeApiCallDatasource;
 use Lle\SaasBundle\Crudit\Datasource\StripeEventDatasource;
 use Lle\SaasBundle\Crudit\Datasource\SubscriptionDatasource;
+use Lle\SaasBundle\Entity\Customer;
 use Lle\SaasBundle\Enum\PlanInterval;
 use Lle\SaasBundle\Enum\StripeEventStatus;
 use Lle\SaasBundle\Enum\SubscriptionStatus;
@@ -78,7 +86,20 @@ class TranslationCatalogTest extends TestCase
             }
         }
 
-        foreach ([new SubscriptionFilterSet(), new StripeEventFilterSet(), new StripeApiCallFilterSet()] as $filterSet) {
+        foreach ($this->configs() as $config) {
+            foreach (array_keys($config->getTabs()) as $tab) {
+                $keys[] = $tab;
+            }
+        }
+        array_push(
+            $keys,
+            AbstractReadOnlyCrudController::FLASH_FAILED,
+            StripeEventController::FLASH_REPLAYED,
+            SubscriptionController::FLASH_RESYNCED,
+            CustomerController::FLASH_RESYNCED,
+        );
+
+        foreach ([new SubscriptionFilterSet(), new StripeEventFilterSet(), new StripeApiCallFilterSet(), new CustomerFilterSet()] as $filterSet) {
             foreach ($filterSet->getFilters() as $filter) {
                 $keys[] = $filter->getLabel();
                 if ($filter instanceof ChoiceFilterType) {
@@ -107,11 +128,21 @@ class TranslationCatalogTest extends TestCase
         $entityManager = $this->createStub(EntityManagerInterface::class);
         $filterState = $this->createStub(FilterState::class);
 
+        $subscription = new SubscriptionCrudConfig(new SubscriptionDatasource($entityManager, $filterState));
+        $stripeEvent = new StripeEventCrudConfig(new StripeEventDatasource($entityManager, $filterState));
+        $stripeApiCall = new StripeApiCallCrudConfig(new StripeApiCallDatasource($entityManager, $filterState));
+
         return [
             new PlanCrudConfig(new PlanDatasource($entityManager, $filterState)),
-            new SubscriptionCrudConfig(new SubscriptionDatasource($entityManager, $filterState)),
-            new StripeEventCrudConfig(new StripeEventDatasource($entityManager, $filterState)),
-            new StripeApiCallCrudConfig(new StripeApiCallDatasource($entityManager, $filterState)),
+            $subscription,
+            $stripeEvent,
+            $stripeApiCall,
+            new CustomerCrudConfig(
+                new CustomerDatasource($entityManager, $filterState, Customer::class),
+                $subscription,
+                $stripeEvent,
+                $stripeApiCall,
+            ),
         ];
     }
 

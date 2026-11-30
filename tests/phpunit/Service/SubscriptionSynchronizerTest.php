@@ -312,6 +312,17 @@ class SubscriptionSynchronizerTest extends DatabaseTestCase
         $synchronizer->synchronize($stripeSubscription);
     }
 
+    public function testResynchronizeReadsTheSubscriptionAgainFromStripe(): void
+    {
+        $this->givenSubscription(SubscriptionStatus::Active);
+        $this->stripe->queue(StripeEventPayload::subscription(['status' => 'past_due']));
+
+        $this->synchronizer()->resynchronize($this->reload());
+
+        $this->assertStringEndsWith('/v1/subscriptions/' . StripeEventPayload::SUBSCRIPTION_ID, $this->stripe->getRequests()[0]['url']);
+        $this->assertSame(SubscriptionStatus::PastDue, $this->reload()->getStatus());
+    }
+
     protected function synchronizer(): SubscriptionSynchronizer
     {
         return $this->service(SubscriptionSynchronizer::class);

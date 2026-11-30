@@ -6,8 +6,7 @@ namespace Lle\SaasBundle\Webhook\Handler;
 
 use Lle\SaasBundle\Exception\ForeignStripeObjectException;
 use Lle\SaasBundle\Repository\CustomerRepository;
-use Lle\SaasBundle\Stripe\StripeGatewayInterface;
-use Lle\SaasBundle\Stripe\StripeObjects;
+use Lle\SaasBundle\Service\CustomerSynchronizer;
 use Lle\SaasBundle\Webhook\StripeEventHandlerInterface;
 use Lle\SaasBundle\Webhook\StripeEventType;
 use Stripe\Customer as StripeCustomer;
@@ -24,7 +23,7 @@ class CustomerEventHandler implements StripeEventHandlerInterface
 {
     public function __construct(
         protected CustomerRepository $customerRepository,
-        protected StripeGatewayInterface $gateway,
+        protected CustomerSynchronizer $customerSynchronizer,
     ) {
     }
 
@@ -52,14 +51,6 @@ class CustomerEventHandler implements StripeEventHandlerInterface
         }
 
         // events are not ordered: the current email is read from Stripe rather than from an old payload
-        $current = $this->gateway->retrieveCustomer($stripeCustomer->id);
-        if (StripeObjects::isDeleted($current)) {
-            $customer->setStripeCustomerId(null);
-
-            return;
-        }
-        if ($current->email !== null && $current->email !== '') {
-            $customer->setBillingEmail($current->email);
-        }
+        $this->customerSynchronizer->pullFromStripe($customer);
     }
 }

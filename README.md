@@ -416,21 +416,40 @@ Avec TwigBundle : `saas_has_subscription()`, `saas_has_plan('pro')`, `saas_subsc
 
 ## Écrans d'administration (Crudit)
 
-Avec [CruditBundle](https://github.com/2lenet/CruditBundle) activé dans le kernel, le bundle ajoute quatre écrans en
-**consultation seule** (liste filtrable, fiche, export), et une section « SaaS » au menu (`ROLE_SAAS_MENU`) :
+Avec [CruditBundle](https://github.com/2lenet/CruditBundle) activé dans le kernel, le bundle ajoute cinq écrans en
+**consultation** (liste filtrable, fiche, export), et une section « SaaS » au menu (`ROLE_SAAS_MENU`) :
 
 | Écran | Liste (à lier dans un menu) | Rôles |
 |---|---|---|
+| Clients | `lle_saas_crudit_customer_index` | `ROLE_SAAS_CUSTOMER_INDEX`, `_SHOW`, `_EXPORT` |
 | Abonnements | `lle_saas_crudit_subscription_index` | `ROLE_SAAS_SUBSCRIPTION_INDEX`, `_SHOW`, `_EXPORT` |
 | Plans | `lle_saas_crudit_plan_index` | `ROLE_SAAS_PLAN_INDEX`, `_SHOW`, `_EXPORT` |
 | Webhooks reçus | `lle_saas_crudit_stripeevent_index` | `ROLE_SAAS_STRIPEEVENT_INDEX`, `_SHOW`, `_EXPORT` |
 | Appels à l'API Stripe | `lle_saas_crudit_stripeapicall_index` | `ROLE_SAAS_STRIPEAPICALL_INDEX`, `_SHOW`, `_EXPORT` |
 
-Les rôles sont déclarés par `lle:credential:warmup` (CruditPlatformBundle) et s'attribuent dans la matrice — jamais
-dans `role_hierarchy`. Les données venant de Stripe (ou étant des journaux), les routes de création, modification,
-suppression, édition en place, tri, workflow et autocomplétion **n'existent pas**, quels que soient les rôles.
-Les routes viennent de l'import de `@LleSaasBundle/Resources/config/routes.yaml` : rien à ajouter. Le tri n'est
+La fiche **Client** (entité du bundle ou `customer_class`) montre ses utilisateurs et, en onglets, ses abonnements,
+ses webhooks et ses appels à l'API Stripe (journaux retrouvés par l'id du client Stripe). Crudit protège les onglets
+par les rôles `ROLE_SAAS_CUSTOMER_TAB_SUBSCRIPTIONS|STRIPE_EVENTS|STRIPE_API_CALLS` et
+`ROLE_SAAS_CUSTOMER_SUBLIST_*` (déclarés comme les rôles d'écran).
+
+Les rôles d'écran sont déclarés par `lle:credential:warmup` (CruditPlatformBundle) et s'attribuent dans la matrice —
+jamais dans `role_hierarchy`. Les données venant de Stripe (ou étant des journaux), les routes de création,
+modification, suppression, édition en place, tri, workflow et autocomplétion **n'existent pas**, quels que soient les
+rôles. Les routes viennent de l'import de `@LleSaasBundle/Resources/config/routes.yaml` : rien à ajouter. Le tri n'est
 accepté que sur les colonnes de la liste (ASC / DESC) et une page compte au plus 200 lignes.
+
+Actions des fiches (formulaire **POST** avec jeton CSRF, rôle Credential déclaré par `lle:credential:warmup`, section
+`SAAS`) :
+
+| Fiche | Action | Route | Rôle |
+|---|---|---|---|
+| Webhook | Rejouer (comme `lle:saas:webhook:replay`) | `lle_saas_crudit_stripeevent_replay` | `ROLE_SAAS_STRIPEEVENT_ACTION_REPLAY` |
+| Abonnement | Relire dans Stripe (événements déclenchés s'il a changé) | `lle_saas_crudit_subscription_resync` | `ROLE_SAAS_SUBSCRIPTION_ACTION_RESYNC` |
+| Client | Relire dans Stripe (email de facturation, client Stripe supprimé) | `lle_saas_crudit_customer_resync` | `ROLE_SAAS_CUSTOMER_ACTION_RESYNC` |
+
+Libellés de ces rôles dans la matrice : clés du domaine `messages`, à créer dans Loco par l'application
+(`credential.saas.stripeevent_action_replay`, `credential.saas.subscription_action_resync`,
+`credential.saas.customer_action_resync`).
 
 Traductions (titres, colonnes, filtres, statuts, menu) livrées par le bundle dans le domaine **`LleSaasBundle`**
 (`src/Resources/translations/LleSaasBundle.{fr,en}.yaml`). Une application peut surcharger une clé dans son propre
@@ -488,9 +507,9 @@ client Stripe, sans lien en base.
 - **`framework.trusted_hosts`** (et `trusted_proxies` derrière un proxy) : les URL de retour envoyées à Stripe
   (`success_url`, `cancel_url`, `return_url`) sont construites avec l'hôte de la requête. Sans liste d'hôtes de
   confiance, un en-tête `Host` forgé renverrait le payeur vers un autre domaine.
-- **Rôles d'administration** (`ROLE_SAAS_MENU`, `ROLE_SAAS_<ÉCRAN>_*`) : les écrans Crudit montrent les abonnements et
-  journaux de **tous** les clients. Ne jamais les attribuer à un groupe d'utilisateurs clients, seulement à l'équipe
-  qui exploite le SaaS.
+- **Rôles d'administration** (`ROLE_SAAS_MENU`, `ROLE_SAAS_<ÉCRAN>_*`, actions `ROLE_SAAS_*_ACTION_REPLAY|RESYNC`) :
+  les écrans Crudit montrent les clients, abonnements et journaux de **tous** les clients. Ne jamais les attribuer à
+  un groupe d'utilisateurs clients, seulement à l'équipe qui exploite le SaaS.
 - Endpoint webhook : authentifié par signature uniquement (tolérance de 5 minutes sur l'horodatage) ; garder
   `webhook_secret` hors du dépôt (`%env()%` / secrets Symfony).
 - Les actions de facturation exigent le rôle Credential **et** d'être propriétaire du compte client ; elles sont en

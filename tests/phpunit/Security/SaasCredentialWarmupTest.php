@@ -48,6 +48,21 @@ class SaasCredentialWarmupTest extends TestCase
                     SaasRole::LABELS[SaasRole::CUSTOMER_ACTION_BILLINGPORTAL],
                     SaasCredentialWarmup::CREDENTIAL_TYPE,
                 ],
+                SaasRole::CUSTOMER_ACTION_RESYNC => [
+                    SaasCredentialWarmup::SECTION,
+                    SaasRole::LABELS[SaasRole::CUSTOMER_ACTION_RESYNC],
+                    SaasCredentialWarmup::CREDENTIAL_TYPE,
+                ],
+                SaasRole::SUBSCRIPTION_ACTION_RESYNC => [
+                    SaasCredentialWarmup::SECTION,
+                    SaasRole::LABELS[SaasRole::SUBSCRIPTION_ACTION_RESYNC],
+                    SaasCredentialWarmup::CREDENTIAL_TYPE,
+                ],
+                SaasRole::STRIPEEVENT_ACTION_REPLAY => [
+                    SaasCredentialWarmup::SECTION,
+                    SaasRole::LABELS[SaasRole::STRIPEEVENT_ACTION_REPLAY],
+                    SaasCredentialWarmup::CREDENTIAL_TYPE,
+                ],
             ],
             $created
         );

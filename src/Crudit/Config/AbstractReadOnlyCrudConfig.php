@@ -11,11 +11,13 @@ use Lle\CruditBundle\Datasource\DatasourceParams;
 use Lle\CruditBundle\Dto\Action\ItemAction;
 use Lle\CruditBundle\Dto\Action\ListAction;
 use Lle\CruditBundle\Dto\Field\Field;
+use Lle\CruditBundle\Dto\Icon;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Screen in consultation only: the data comes from Stripe (plans, subscriptions) or is a journal. No add, edit or
- * delete action (the routes do not exist either, see AbstractReadOnlyCrudController).
+ * delete action (the routes do not exist either, see AbstractReadOnlyCrudController); only actions reading Stripe
+ * again (replay, resync), see postAction().
  *
  * @internal not part of the public API of the bundle: may change without notice
  */
@@ -32,6 +34,9 @@ abstract class AbstractReadOnlyCrudConfig extends AbstractCrudConfig
     public const MAX_ITEMS = 200;
     public const SORT_ASC = 'ASC';
     public const SORT_DESC = 'DESC';
+    /** Action of a show page sent in POST with a CSRF token (id = route of the action). */
+    public const POST_ACTION_TEMPLATE = '@LleSaas/crudit/action/post.html.twig';
+    public const ACTION_LABEL_PREFIX = 'action.';
     /** Translation key prefix of the enum values ("enum.past_due"), see the enum template. */
     public const ENUM_TRANSLATION_PREFIX = 'enum.';
 
@@ -138,6 +143,18 @@ abstract class AbstractReadOnlyCrudConfig extends AbstractCrudConfig
         $actions = parent::getShowActions();
 
         return [CrudConfigInterface::ACTION_LIST => $actions[CrudConfigInterface::ACTION_LIST]];
+    }
+
+    /**
+     * Action of the show page changing data (replay, resync): POST with a CSRF token, Credential role of the action.
+     * The route is <root route>_<name>, declared by the controller.
+     */
+    protected function postAction(string $name, string $role, string $icon): ItemAction
+    {
+        return ItemAction::new(self::ACTION_LABEL_PREFIX . $name, $this->getPath($name), Icon::new($icon))
+            ->setCssClass('btn btn-warning btn-sm ms-1 crudit-action')
+            ->setTemplate(self::POST_ACTION_TEMPLATE)
+            ->setRole($role);
     }
 
     /**

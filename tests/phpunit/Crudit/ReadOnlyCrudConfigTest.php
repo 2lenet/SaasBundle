@@ -72,7 +72,8 @@ class ReadOnlyCrudConfigTest extends TestCase
             array_keys($config->getListActions()),
         );
         $this->assertSame([CrudConfigInterface::ACTION_SHOW], array_keys($config->getItemActions()));
-        $this->assertSame([CrudConfigInterface::ACTION_LIST], array_keys($config->getShowActions()));
+        $this->assertArrayNotHasKey(CrudConfigInterface::ACTION_EDIT, $config->getShowActions());
+        $this->assertArrayNotHasKey(CrudConfigInterface::ACTION_DELETE, $config->getShowActions());
         $this->assertSame('ROLE_' . $name . '_EXPORT', $config->getListActions()[CrudConfigInterface::ACTION_EXPORT]->getRole());
     }
 

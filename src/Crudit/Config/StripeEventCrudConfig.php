@@ -5,21 +5,32 @@ declare(strict_types=1);
 namespace Lle\SaasBundle\Crudit\Config;
 
 use Lle\CruditBundle\Contracts\CrudConfigInterface;
+use Lle\CruditBundle\Dto\Action\ItemAction;
 use Lle\CruditBundle\Dto\Field\Field;
 use Lle\SaasBundle\Crudit\Datasource\StripeEventDatasource;
+use Lle\SaasBundle\Security\SaasRole;
 
 /**
- * Journal of the Stripe webhook events (failed ones are replayed with lle:saas:webhook:replay).
+ * Journal of the Stripe webhook events: replayed from the show page, or with lle:saas:webhook:replay.
  *
  * @internal not part of the public API of the bundle: may change without notice
  */
 class StripeEventCrudConfig extends AbstractReadOnlyCrudConfig
 {
+    public const ACTION_REPLAY = 'replay';
     public const SCREEN = 'STRIPEEVENT';
 
     public function __construct(StripeEventDatasource $datasource)
     {
         $this->datasource = $datasource;
+    }
+
+    /**
+     * @return array<string, ItemAction>
+     */
+    public function getShowActions(): array
+    {
+        return parent::getShowActions() + [self::ACTION_REPLAY => $this->postAction(self::ACTION_REPLAY, SaasRole::STRIPEEVENT_ACTION_REPLAY, 'redo')];
     }
 
     protected function getScreen(): string

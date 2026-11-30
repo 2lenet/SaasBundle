@@ -3,15 +3,19 @@ action:
     list: Back
     show: Show
     export: Export
+    replay: Replay
+    resync: Read again from Stripe
 
 crud:
     title:
         list:
+            saas_customer: Customers
             saas_subscription: Subscriptions
             saas_plan: Plans
             saas_stripeevent: Stripe webhooks
             saas_stripeapicall: Stripe API calls
         show:
+            saas_customer: Customer
             saas_subscription: Subscription
             saas_plan: Plan
             saas_stripeevent: Stripe webhook
@@ -19,12 +23,17 @@ crud:
 
 menu:
     lle_saas: SaaS
+    lle_saas_customer: Customers
     lle_saas_subscription: Subscriptions
     lle_saas_plan: Plans
     lle_saas_stripeevent: Stripe webhooks
     lle_saas_stripeapicall: Stripe API calls
 
 field:
+    # customer
+    name: Name
+    billingemail: Billing email
+    users: Users
     # common
     createdat: Created at
     updatedat: Updated at
@@ -102,3 +111,20 @@ enum:
     week: Week
     month: Month
     year: Year
+    # role in the customer account
+    owner: Owner
+    member: Member
+
+tab:
+    subscriptions: Subscriptions
+    stripe_events: Stripe webhooks
+    stripe_api_calls: Stripe API calls
+
+flash:
+    action_failed: "Action failed: %error%"
+    stripeevent:
+        replayed: "Webhook replayed: %status%"
+    subscription:
+        resynced: "Subscription read again from Stripe: %status%"
+    customer:
+        resynced: Customer read again from Stripe.

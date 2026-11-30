@@ -3,15 +3,19 @@ action:
     list: Retour
     show: Voir
     export: Exporter
+    replay: Rejouer
+    resync: Relire dans Stripe
 
 crud:
     title:
         list:
+            saas_customer: Clients
             saas_subscription: Abonnements
             saas_plan: Offres
             saas_stripeevent: Webhooks Stripe
             saas_stripeapicall: Appels à l'API Stripe
         show:
+            saas_customer: Client
             saas_subscription: Abonnement
             saas_plan: Offre
             saas_stripeevent: Webhook Stripe
@@ -19,12 +23,17 @@ crud:
 
 menu:
     lle_saas: SaaS
+    lle_saas_customer: Clients
     lle_saas_subscription: Abonnements
     lle_saas_plan: Offres
     lle_saas_stripeevent: Webhooks Stripe
     lle_saas_stripeapicall: Appels API Stripe
 
 field:
+    # client
+    name: Nom
+    billingemail: Email de facturation
+    users: Utilisateurs
     # communs
     createdat: Créé le
     updatedat: Modifié le
@@ -102,3 +111,20 @@ enum:
     week: Semaine
     month: Mois
     year: Année
+    # rôle dans le compte client
+    owner: Propriétaire
+    member: Membre
+
+tab:
+    subscriptions: Abonnements
+    stripe_events: Webhooks Stripe
+    stripe_api_calls: Appels à l'API Stripe
+
+flash:
+    action_failed: "Action impossible : %error%"
+    stripeevent:
+        replayed: "Webhook rejoué : %status%"
+    subscription:
+        resynced: "Abonnement relu dans Stripe : %status%"
+    customer:
+        resynced: Client relu dans Stripe.
