@@ -36,8 +36,9 @@ use Throwable;
  *  2. an event already processed (or ignored) is not processed again: Stripe may deliver it twice;
  *  3. the event is claimed ("processing") with a conditional update: a concurrent delivery of the same event gets
  *     a 409 and is sent again later by Stripe;
- *  4. the handlers supporting its type run in one transaction; no handler, or a Stripe object of another application
- *     of the account → "ignored"; a conflict with a concurrent delivery (same subscription) → run once more;
+ *  4. the handlers supporting its type run in one transaction, in the order of their tag priority; no handler, or a
+ *     Stripe object of another application of the account for every handler → "ignored"; a conflict with a
+ *     concurrent delivery (same subscription) → run once more;
  *  5. the events of the bundle are dispatched to the application once the transaction is committed;
  *  6. the outcome (status, attempts, error, duration) is saved, even when the transaction was rolled back.
  *
@@ -51,7 +52,6 @@ class WebhookProcessor
     /** Runs of the handlers when they conflict with a concurrent delivery (unique constraint, optimistic lock). */
     public const MAX_RUNS = 2;
     public const LISTENER_FAILURE = 'Listener failure, changes committed: ';
-    public const ERROR_SEPARATOR = ' | ';
 
     /** Statuses a Stripe delivery may claim (processed / ignored ones are duplicates). */
     public const RECEIVE_CLAIMABLE = [StripeEventStatus::Received, StripeEventStatus::Failed];
@@ -91,21 +91,38 @@ class WebhookProcessor
             throw $exception;
         }
 
-        $journal = $this->stripeEventRepository->findOneByStripeEventId($event->id);
-        if ($journal !== null && $this->isDone($journal)) {
+        $journal = $this->stripeEventRepository->findOneByStripeEventId($event->id) ?? $this->store($event);
+        if ($this->isDone($journal)) {
             $this->logger->info('Stripe event ' . $event->id . ' already ' . $journal->getStatus()->value, $this->context($journal));
 
             return $journal;
         }
 
-        if ($journal === null) {
-            $journal = $this->journal($event);
-            $entityManager = $this->entityManager();
+        return $this->process($journal, self::RECEIVE_CLAIMABLE);
+    }
+
+    /**
+     * Journals a first delivery. Two concurrent first deliveries both find no journal: the second insert breaks the
+     * unique constraint, and this delivery goes on with the journal stored by the other one (claimed by it → 409).
+     */
+    protected function store(Event $event): StripeEvent
+    {
+        $journal = $this->journal($event);
+        $entityManager = $this->entityManager();
+        try {
             $entityManager->persist($journal);
             $entityManager->flush();
-        }
 
-        return $this->process($journal, self::RECEIVE_CLAIMABLE);
+            return $journal;
+        } catch (UniqueConstraintViolationException $exception) {
+            $this->logger->info('Stripe event ' . $event->id . ' journaled meanwhile by a concurrent delivery', $this->context($journal));
+            $stored = $this->entityManager()->getRepository(StripeEvent::class)->findOneBy(['stripeEventId' => $event->id]);
+            if ($stored === null) {
+                throw $exception;
+            }
+
+            return $stored;
+        }
     }
 
     /**
@@ -161,15 +178,12 @@ class WebhookProcessor
         while (true) {
             $this->lifecycleEvents->defer();
             try {
-                $this->entityManager()->wrapInTransaction(static function () use ($handlers, $event): void {
-                    foreach ($handlers as $handler) {
-                        $handler->handle($event);
-                    }
+                $this->entityManager()->wrapInTransaction(function () use ($handlers, $event, $journal): void {
+                    $this->runHandlers($handlers, $event, $journal);
                 });
-            } catch (ForeignStripeObjectException $exception) {
+            } catch (ForeignStripeObjectException) {
                 $this->lifecycleEvents->discard();
                 $journal->setStatus(StripeEventStatus::Ignored);
-                $this->logger->info($exception->getMessage(), $this->context($journal));
 
                 return;
             } catch (UniqueConstraintViolationException | OptimisticLockException $exception) {
@@ -197,6 +211,34 @@ class WebhookProcessor
     }
 
     /**
+     * A handler declaring the object foreign (another application of the Stripe account) is skipped, the others still
+     * run: a handler throws ForeignStripeObjectException before changing anything. When every handler declares it
+     * foreign, the exception rolls the transaction back and the event is ignored.
+     *
+     * @param list<StripeEventHandlerInterface> $handlers
+     *
+     * @throws ForeignStripeObjectException
+     */
+    protected function runHandlers(array $handlers, Event $event, StripeEvent $journal): void
+    {
+        $foreign = null;
+        $handled = false;
+        foreach ($handlers as $handler) {
+            try {
+                $handler->handle($event);
+                $handled = true;
+            } catch (ForeignStripeObjectException $exception) {
+                $foreign = $exception;
+                $this->logger->info($handler::class . ': ' . $exception->getMessage(), $this->context($journal));
+            }
+        }
+
+        if (!$handled && $foreign !== null) {
+            throw $foreign;
+        }
+    }
+
+    /**
      * After the commit: a failing listener is logged and noted on the event, which stays processed.
      */
     protected function dispatchLifecycleEvents(StripeEvent $journal): void
@@ -210,7 +252,7 @@ class WebhookProcessor
             );
         }
         if ($messages !== []) {
-            $journal->setError(self::LISTENER_FAILURE . implode(self::ERROR_SEPARATOR, $messages));
+            $journal->setError(self::LISTENER_FAILURE . implode(' | ', $messages));
         }
     }
 

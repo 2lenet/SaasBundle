@@ -35,6 +35,7 @@ class ConfigurationTest extends TestCase
                 'secret_key' => self::SECRET_KEY,
                 'webhook_secret' => self::WEBHOOK_SECRET,
                 'app_id' => self::APP_ID,
+                'api_version' => self::API_VERSION,
             ],
         ];
     }
@@ -47,7 +48,7 @@ class ConfigurationTest extends TestCase
         $this->assertSame(Customer::class, $config['customer_class']);
         $this->assertSame(self::SECRET_KEY, $config['stripe']['secret_key']);
         $this->assertSame(self::WEBHOOK_SECRET, $config['stripe']['webhook_secret']);
-        $this->assertNull($config['stripe']['api_version']);
+        $this->assertSame(self::API_VERSION, $config['stripe']['api_version']);
         $this->assertSame(self::APP_ID, $config['stripe']['app_id']);
         $this->assertSame(self::ROUTES, $config['routes']);
     }
@@ -62,14 +63,24 @@ class ConfigurationTest extends TestCase
         $this->process($input);
     }
 
-    public function testApiVersionCanBePinned(): void
+    public function testApiVersionIsRequired(): void
     {
         $input = self::minimalConfig();
-        $input['stripe']['api_version'] = self::API_VERSION;
+        unset($input['stripe']['api_version']);
 
-        $config = $this->process($input);
+        $this->expectException(InvalidConfigurationException::class);
 
-        $this->assertSame(self::API_VERSION, $config['stripe']['api_version']);
+        $this->process($input);
+    }
+
+    public function testApiVersionMustBeAStripeVersion(): void
+    {
+        $input = self::minimalConfig();
+        $input['stripe']['api_version'] = 'latest';
+
+        $this->expectException(InvalidConfigurationException::class);
+
+        $this->process($input);
     }
 
     public function testUserClassIsRequired(): void

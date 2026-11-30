@@ -15,6 +15,7 @@ class Configuration implements ConfigurationInterface
 {
     /** Stripe metadata values are limited to 500 characters; kept short and readable. */
     public const APP_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/';
+    public const API_VERSION_PATTERN = '/^\d{4}-\d{2}-\d{2}\.[a-z]+$/';
 
     public function getConfigTreeBuilder(): TreeBuilder
     {
@@ -87,8 +88,16 @@ class Configuration implements ConfigurationInterface
                             ->end()
                         ->end()
                         ->scalarNode('api_version')
-                            ->info('Stripe API version to pin; null uses the version of the SDK')
-                            ->defaultNull()
+                            ->info(
+                                'Stripe API version the bundle talks to, e.g. "2026-10-29.clover": pinned, so that an '
+                                . 'upgrade of the SDK never changes it silently'
+                            )
+                            ->isRequired()
+                            ->cannotBeEmpty()
+                            ->validate()
+                                ->ifTrue(static fn (mixed $apiVersion): bool => !is_string($apiVersion) || preg_match(self::API_VERSION_PATTERN, $apiVersion) !== 1)
+                                ->thenInvalid('%s: Stripe API version expected, e.g. "2026-10-29.clover"')
+                            ->end()
                         ->end()
                     ->end()
                 ->end()

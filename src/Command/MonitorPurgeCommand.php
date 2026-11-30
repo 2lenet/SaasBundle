@@ -22,7 +22,6 @@ class MonitorPurgeCommand extends Command
     public const NAME = 'lle:saas:monitor:purge';
     public const OPTION_DAYS = 'days';
     public const OPTION_INCLUDE_FAILED = 'include-failed';
-    public const DATE_FORMAT = 'Y-m-d H:i';
 
     public function __construct(
         protected MonitoringPurger $monitoringPurger,
@@ -60,7 +59,7 @@ class MonitorPurgeCommand extends Command
 
         $io->success(sprintf(
             'Before %s: %d webhook event(s) and %d API call(s) deleted.',
-            $report->getBefore()->format(self::DATE_FORMAT),
+            $report->getBefore()->format('Y-m-d H:i'),
             $report->getDeletedEvents(),
             $report->getDeletedApiCalls(),
         ));

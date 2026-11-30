@@ -7,18 +7,25 @@ namespace Lle\SaasBundle\Tests\Webhook;
 use ArrayObject;
 use DateTimeImmutable;
 use Doctrine\ORM\OptimisticLockException;
+use Lle\SaasBundle\Doctrine\EntityManagerResetter;
 use Lle\SaasBundle\Entity\Plan;
 use Lle\SaasBundle\Entity\StripeEvent;
 use Lle\SaasBundle\Enum\StripeEventStatus;
 use Lle\SaasBundle\Exception\ForeignStripeObjectException;
 use Lle\SaasBundle\Exception\InvalidWebhookException;
 use Lle\SaasBundle\Repository\StripeEventRepository;
+use Lle\SaasBundle\Service\LifecycleEventDispatcher;
+use Lle\SaasBundle\Stripe\StripeApiCallJournalInterface;
+use Lle\SaasBundle\Stripe\WebhookEventFactory;
 use Lle\SaasBundle\Tests\Fixtures\Stripe\StripeEventPayload;
 use Lle\SaasBundle\Tests\Fixtures\Webhook\RecordingStripeEventHandler;
 use Lle\SaasBundle\Tests\Kernel\TestKernel;
 use Lle\SaasBundle\Tests\Repository\DatabaseTestCase;
+use Lle\SaasBundle\Webhook\StripeEventHandlerInterface;
 use Lle\SaasBundle\Webhook\WebhookProcessor;
+use Psr\Log\NullLogger;
 use RuntimeException;
+use Stripe\Event;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 class WebhookProcessorTest extends DatabaseTestCase
@@ -150,6 +157,26 @@ class WebhookProcessorTest extends DatabaseTestCase
         $this->assertSame(1, $this->handler()->calls);
     }
 
+    public function testConcurrentFirstDeliveryAnswersAsTheOtherDeliveryWithoutClosingTheEntityManager(): void
+    {
+        $payload = $this->recordedEvent();
+        $this->handler()->failing = true;
+        $this->receive($payload);
+        $this->setClaim(StripeEventStatus::Processing, new DateTimeImmutable());
+        $this->handler()->failing = false;
+        // the other delivery inserted the journal after this one looked for it
+        $repository = $this->createStub(StripeEventRepository::class);
+        $repository->method('findOneByStripeEventId')->willReturn(null);
+        $processor = $this->processorWith([$this->handler()], $repository);
+
+        $result = $processor->receive($payload, StripeEventPayload::sign($payload, TestKernel::WEBHOOK_SECRET));
+
+        $this->assertSame(StripeEventStatus::Processing, $result->getStatus());
+        $this->assertSame(1, $this->handler()->calls);
+        $this->assertTrue($this->service(EntityManagerResetter::class)->openManagerFor(StripeEvent::class)->isOpen());
+        $this->assertCount(1, $this->service(StripeEventRepository::class)->findAll());
+    }
+
     public function testAbandonedProcessingIsClaimedAgain(): void
     {
         $payload = $this->recordedEvent();
@@ -172,6 +199,29 @@ class WebhookProcessorTest extends DatabaseTestCase
 
         $this->assertSame(StripeEventStatus::Ignored, $result->getStatus());
         $this->assertSame([], $this->entityManager->getRepository(Plan::class)->findAll());
+    }
+
+    public function testHandlerDeclaringTheObjectForeignDoesNotCancelTheOtherHandlers(): void
+    {
+        $foreignHandler = new class implements StripeEventHandlerInterface {
+            public function supports(string $eventType): bool
+            {
+                return $eventType === RecordingStripeEventHandler::TYPE;
+            }
+
+            public function handle(Event $event): void
+            {
+                throw new ForeignStripeObjectException('sub_other');
+            }
+        };
+        $payload = $this->recordedEvent();
+        $processor = $this->processorWith([$foreignHandler, $this->handler()]);
+
+        $result = $processor->receive($payload, StripeEventPayload::sign($payload, TestKernel::WEBHOOK_SECRET));
+
+        $this->assertSame(StripeEventStatus::Processed, $result->getStatus());
+        $this->assertSame(1, $this->handler()->calls);
+        $this->assertCount(1, $this->entityManager->getRepository(Plan::class)->findAll());
     }
 
     public function testConflictWithAConcurrentDeliveryIsRunOnceMore(): void
@@ -274,6 +324,22 @@ class WebhookProcessorTest extends DatabaseTestCase
     protected function processor(): WebhookProcessor
     {
         return $this->service(WebhookProcessor::class);
+    }
+
+    /**
+     * @param list<StripeEventHandlerInterface> $handlers
+     */
+    protected function processorWith(array $handlers, ?StripeEventRepository $repository = null): WebhookProcessor
+    {
+        return new WebhookProcessor(
+            $this->service(WebhookEventFactory::class),
+            $repository ?? $this->service(StripeEventRepository::class),
+            $this->service(EntityManagerResetter::class),
+            $handlers,
+            $this->service(LifecycleEventDispatcher::class),
+            $this->service(StripeApiCallJournalInterface::class),
+            new NullLogger(),
+        );
     }
 
     protected function handler(): RecordingStripeEventHandler

@@ -6,7 +6,7 @@ avec une journalisation complète des échanges Stripe.
 
 Le métier propre à chaque SaaS reste dans l'application consommatrice.
 
-> Version initiale, pas encore publiée : voir `.claude/plan.md` pour l'avancement.
+> Version initiale, pas encore publiée.
 
 ## Prérequis
 
@@ -43,8 +43,12 @@ lle_saas:
         secret_key: '%env(STRIPE_SECRET_KEY)%'
         webhook_secret: '%env(STRIPE_WEBHOOK_SECRET)%'
         app_id: 'rgaa_checker'                   # identifiant de l'application dans le compte Stripe (voir ci-dessous)
-        # api_version: '2026-10-29.clover'       # optionnel : fige la version de l'API Stripe
+        api_version: '2026-10-29.clover'         # version de l'API Stripe utilisée par le bundle (obligatoire)
 ```
+
+`api_version` est obligatoire : une montée de version du SDK Stripe ne change jamais la version de l'API en silence.
+Le bundle lit aussi les anciens champs (avant `2025-03-31.basil`), car la version des **webhooks** est celle de
+l'endpoint, réglée à part dans Stripe : la choisir identique.
 
 Le bundle déclare lui-même les `resolve_target_entities` Doctrine (`SaasUserInterface` → `user_class`,
 `CustomerInterface` → `customer_class`). Les tables sont préfixées `lle_saas_` : générer la migration avec
@@ -146,9 +150,16 @@ bin/console lle:saas:plan:sync
 `Lle\SaasBundle\Service\CustomerSynchronizer::synchronize($customer)` crée le client Stripe ou le met à jour. Le client
 Stripe porte les métadonnées `lle_saas_customer_id` et `lle_saas_app`.
 
-La création résiste à une double soumission : la ligne du client est verrouillée le temps de l'appel Stripe, et la
-clé d'idempotence dérive de l'id local (Stripe renvoie le même client pendant 24 h). L'id Stripe est écrit par une
-mise à jour ciblée : les modifications en attente de l'application ne sont **pas** flushées.
+La création résiste à une double soumission sans transaction ni verrou pendant l'appel Stripe :
+
+- le client Stripe est créé avec des paramètres **stables** (métadonnées seules) et une clé d'idempotence dérivée de
+  l'id local : Stripe renvoie le même client pendant 24 h, même si le nom ou l'email ont changé entre-temps ; le nom
+  et l'email sont envoyés juste après par une mise à jour (deux appels, à la création seulement) ;
+- l'id Stripe n'est enregistré que s'il n'y en a pas encore (`UPDATE … WHERE stripe_customer_id IS NULL`) : une
+  requête concurrente garde l'id enregistré en premier.
+
+L'id Stripe est écrit par une mise à jour ciblée : les modifications en attente de l'application ne sont **pas**
+flushées (le prochain `flush()` de l'application réécrit la même valeur).
 
 ### Monitoring des appels
 
@@ -169,8 +180,9 @@ monolog:
             channels: ['saas_stripe']
 ```
 
-Le journal est écrit par insertion directe (pas de `flush()` de l'unité de travail de l'application) ; s'il
-échoue, l'appel Stripe n'est pas interrompu et un avertissement est loggé.
+Le journal est écrit par insertion directe (pas de `flush()` de l'unité de travail de l'application) ; pendant une
+transaction ouverte, il est mis en attente et écrit après. Une insertion en échec n'interrompt jamais l'appel Stripe
+ni l'écriture des autres entrées : un avertissement est loggé.
 
 ## Abonnement et espace client
 
@@ -253,11 +265,12 @@ Traitement (`WebhookProcessor`) :
 - un événement déjà `processed` / `ignored` n'est pas retraité (Stripe peut livrer deux fois) ;
 - l'événement est **réservé** (`processing`) par une mise à jour conditionnelle : une livraison concurrente du même
   événement reçoit **409** et sera renvoyée par Stripe (une réservation de plus de 10 minutes est considérée
-  abandonnée) ;
+  abandonnée) ; deux **premières** livraisons simultanées ne créent qu'un journal (la seconde reprend celui de la
+  première) ;
 - les handlers qui le supportent tournent **dans une transaction** : une exception annule leur travail, l'événement
   passe `failed` et l'endpoint répond **500** pour que Stripe le renvoie ; un conflit avec une livraison concurrente
   (même abonnement : verrou optimiste, contrainte d'unicité) relance une fois le traitement ;
-- un objet d'une autre application du compte Stripe → `ignored` ;
+- un objet d'une autre application du compte Stripe → `ignored` (voir l'ordre des handlers ci-dessous) ;
 - réponses : 200 `{"status": "processed|ignored"}`, 400 `{"error": "invalid_signature"}` (le détail est dans le log
   `saas_stripe`, jamais dans la réponse), 409 `{"status": "processing"}`, 500 `{"status": "failed"}`.
 
@@ -309,6 +322,21 @@ Un abonnement vu pour la première fois déjà terminé (historique importé par
 Pour gérer d'autres événements Stripe, implémenter `Lle\SaasBundle\Webhook\StripeEventHandlerInterface` : le service
 est enregistré par autoconfiguration.
 
+Plusieurs handlers d'un même événement (ceux du bundle et ceux de l'application) tournent dans **la même
+transaction**, dans l'ordre de priorité du tag (0 par défaut, ordre d'enregistrement ensuite) :
+
+```php
+use Symfony\Component\DependencyInjection\Attribute\AsTaggedItem;
+
+#[AsTaggedItem(priority: -10)] // après les handlers du bundle : l'abonnement local est déjà à jour
+class InvoicePaidHandler implements StripeEventHandlerInterface
+```
+
+- une exception d'un handler annule le travail de **tous** (événement `failed`, rejoué par Stripe) ;
+- un handler qui lève `ForeignStripeObjectException` (objet d'une autre application du compte) est seulement
+  ignoré : les autres tournent quand même. L'événement n'est `ignored` que si **tous** ses handlers l'ont déclaré
+  étranger. Un handler qui lève cette exception doit le faire **avant** toute modification.
+
 ### Rejouer
 
 ```bash
@@ -331,8 +359,21 @@ Voter `LLE_SAAS_SUBSCRIBED` (`Lle\SaasBundle\Security\SubscriptionVoter`), règl
 CredentialBundle :
 
 ```php
-#[IsGranted(SubscriptionVoter::SUBSCRIBED)]          // abonné
-#[IsGranted(SubscriptionVoter::SUBSCRIBED, 'pro')]   // abonné au plan "pro"
+use Lle\SaasBundle\Security\Attribute\IsSubscribed;
+
+#[IsSubscribed]           // abonné (sur la classe ou la méthode du contrôleur)
+#[IsSubscribed('pro')]    // abonné au plan "pro"
+```
+
+Sinon : accès refusé (403, ou le point d'entrée du pare-feu). `#[IsSubscribed]` est vérifié après `#[IsGranted]`.
+Avec `#[IsGranted]`, un sujet de type chaîne désigne un **argument du contrôleur** : pour un plan, passer une
+expression.
+
+```php
+use Symfony\Component\ExpressionLanguage\Expression;
+
+#[IsGranted(SubscriptionVoter::SUBSCRIBED)]                                   // abonné
+#[IsGranted(SubscriptionVoter::SUBSCRIBED, subject: new Expression('"pro"'))] // abonné au plan "pro"
 ```
 
 Avec TwigBundle : `saas_has_subscription()`, `saas_has_plan('pro')`, `saas_subscription()`.
@@ -380,10 +421,12 @@ bin/console lle:saas:webhook:replay --failed
 ```
 
 Crons suggérés : `lle:saas:reconcile` quotidien (alerte si échec), `lle:saas:monitor:purge` hebdomadaire.
-`reconcile` ignore les abonnements Stripe des autres applications (compte partagé) et les abonnements déjà terminés
-absents en local (historique) ; il compare statut, prix de l'abonnement et résiliation en fin de période ; un
-abonnement local en cours inconnu de Stripe est signalé, jamais modifié ; une erreur sur un abonnement n'arrête pas
-les suivants.
+`reconcile` ne parcourt que les abonnements Stripe **non résiliés** (pas l'historique du compte : le coût suit les
+abonnements en cours) ; un abonnement local en cours absent de cette liste est relu seul (résilié entre-temps →
+écart corrigeable). Il ignore les abonnements des autres applications (compte partagé) et les abonnements déjà
+terminés absents en local ; il compare statut, prix de l'abonnement et résiliation en fin de période ; un abonnement
+local en cours inconnu de Stripe est signalé, jamais modifié ; une erreur sur un abonnement n'arrête pas les
+suivants.
 
 ### Mise en production
 
@@ -433,7 +476,7 @@ clients et factures Stripe) et `StripeApiCall.requestPayload` (nom et email envo
 
 Utilisables par l'application (stables) : `Contracts\*`, `Entity\*`, `Enum\*`, `Event\*`, `Exception\*`,
 `Repository\*`, `Service\SubscriptionChecker`, `CheckoutService`, `BillingPortalService`, `CustomerSynchronizer`,
-`TenantProvider`, `Security\SaasRole`, `SubscriptionVoter`, `CustomerBillingVoter`, `Stripe\StripeGatewayInterface`,
+`TenantProvider`, `Security\SaasRole`, `SubscriptionVoter`, `CustomerBillingVoter`, `Attribute\IsSubscribed`, `Stripe\StripeGatewayInterface`,
 `StripeApiCallJournalInterface`, `Webhook\StripeEventHandlerInterface`, `StripeEventType`, les routes, les commandes
 et la configuration `lle_saas`.
 

@@ -70,13 +70,14 @@ interface StripeGatewayInterface
     public function retrieveSubscription(string $stripeSubscriptionId): Subscription;
 
     /**
-     * Every subscription of the Stripe account, whatever its status, all pages included.
+     * The subscriptions of the Stripe account not canceled (Stripe's default listing), all pages included: the
+     * history is left out, so the cost follows the running subscriptions.
      *
      * @return list<Subscription>
      *
      * @throws ApiErrorException
      */
-    public function listSubscriptions(): array;
+    public function listNonCanceledSubscriptions(): array;
 
     /**
      * Subscriptions of one Stripe customer, whatever their status.

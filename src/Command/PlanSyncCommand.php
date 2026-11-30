@@ -19,8 +19,6 @@ use Symfony\Component\Console\Style\SymfonyStyle;
 class PlanSyncCommand extends Command
 {
     public const NAME = 'lle:saas:plan:sync';
-    public const LIST_SEPARATOR = ', ';
-    public const EMPTY_LIST = '-';
 
     public function __construct(
         protected PlanSynchronizer $planSynchronizer,
@@ -63,6 +61,6 @@ class PlanSyncCommand extends Command
      */
     protected function format(array $values): string
     {
-        return $values === [] ? self::EMPTY_LIST : implode(self::LIST_SEPARATOR, $values);
+        return $values === [] ? '-' : implode(', ', $values);
     }
 }

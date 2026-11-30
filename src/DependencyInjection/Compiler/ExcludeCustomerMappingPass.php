@@ -19,9 +19,6 @@ use Symfony\Component\DependencyInjection\Reference;
  */
 class ExcludeCustomerMappingPass implements CompilerPassInterface
 {
-    public const METADATA_DRIVER_SUFFIX = '_metadata_driver';
-    public const ADD_DRIVER_METHOD = 'addDriver';
-    public const EXCLUDE_PATHS_METHOD = 'addExcludePaths';
     public const ENTITY_NAMESPACE = 'Lle\\SaasBundle\\Entity';
 
     public function process(ContainerBuilder $container): void
@@ -39,19 +36,19 @@ class ExcludeCustomerMappingPass implements CompilerPassInterface
         }
 
         foreach ($container->getDefinitions() as $id => $chainDriver) {
-            if (!str_ends_with($id, self::METADATA_DRIVER_SUFFIX)) {
+            if (!str_ends_with($id, '_metadata_driver')) {
                 continue;
             }
 
             foreach ($chainDriver->getMethodCalls() as [$method, $arguments]) {
-                if ($method !== self::ADD_DRIVER_METHOD || ($arguments[1] ?? null) !== self::ENTITY_NAMESPACE) {
+                if ($method !== 'addDriver' || ($arguments[1] ?? null) !== self::ENTITY_NAMESPACE) {
                     continue;
                 }
 
                 $driver = $arguments[0];
                 if ($driver instanceof Reference) {
                     $container->getDefinition((string) $driver)
-                        ->addMethodCall(self::EXCLUDE_PATHS_METHOD, [[$customerPath]]);
+                        ->addMethodCall('addExcludePaths', [[$customerPath]]);
                 }
             }
         }

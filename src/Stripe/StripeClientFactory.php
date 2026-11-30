@@ -16,20 +16,16 @@ class StripeClientFactory
 
     public function __construct(
         protected string $secretKey,
-        protected ?string $apiVersion,
+        protected string $apiVersion,
     ) {
     }
 
     public function create(): StripeClient
     {
-        $config = [
+        return new StripeClient([
             'api_key' => $this->secretKey,
+            'stripe_version' => $this->apiVersion,
             'max_network_retries' => self::MAX_NETWORK_RETRIES,
-        ];
-        if ($this->apiVersion !== null) {
-            $config['stripe_version'] = $this->apiVersion;
-        }
-
-        return new StripeClient($config);
+        ]);
     }
 }

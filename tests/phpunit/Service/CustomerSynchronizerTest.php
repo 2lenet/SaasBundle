@@ -10,7 +10,6 @@ use Lle\SaasBundle\Service\CustomerSynchronizer;
 use Lle\SaasBundle\Stripe\StripeAppScope;
 use Lle\SaasBundle\Stripe\StripeGatewayInterface;
 use Lle\SaasBundle\Tests\Entity\CustomerTest;
-use Lle\SaasBundle\Tests\Fixtures\Stripe\InMemoryStripeApiCallJournal;
 use Lle\SaasBundle\Tests\Repository\DatabaseTestCase;
 use Stripe\Customer as StripeCustomer;
 use Stripe\Exception\ApiConnectionException;
@@ -20,22 +19,45 @@ class CustomerSynchronizerTest extends DatabaseTestCase
     public const APP_ID = 'app_test';
     public const STRIPE_CUSTOMER_ID = 'cus_sync';
     public const BILLING_EMAIL = 'billing@acme.test';
+    public const OTHER_STRIPE_CUSTOMER_ID = 'cus_other_request';
 
-    public function testCreatesTheStripeCustomerWithAStableIdempotencyKey(): void
+    public function testCreatesTheStripeCustomerWithStableParamsThenSetsItsNameAndEmail(): void
     {
         $customer = $this->givenCustomer();
         $customerId = (int) $customer->getId();
         $gateway = $this->createMock(StripeGatewayInterface::class);
         $gateway->expects($this->once())
             ->method('createCustomer')
-            ->with($this->expectedParams($customerId), 'lle_saas_' . self::APP_ID . '_customer_create_' . $customerId)
+            ->with(['metadata' => $this->expectedMetadata($customerId)], 'lle_saas_' . self::APP_ID . '_customer_create_' . $customerId)
             ->willReturn(StripeCustomer::constructFrom(['id' => self::STRIPE_CUSTOMER_ID]));
-        $gateway->expects($this->never())->method('updateCustomer');
+        $gateway->expects($this->once())
+            ->method('updateCustomer')
+            ->with(self::STRIPE_CUSTOMER_ID, $this->expectedParams($customerId))
+            ->willReturn(StripeCustomer::constructFrom(['id' => self::STRIPE_CUSTOMER_ID]));
 
         $this->synchronizer($gateway)->synchronize($customer);
 
         $this->assertSame(self::STRIPE_CUSTOMER_ID, $customer->getStripeCustomerId());
         $this->assertSame(self::STRIPE_CUSTOMER_ID, $this->storedStripeCustomerId($customerId));
+    }
+
+    public function testCallsStripeWithoutHoldingATransaction(): void
+    {
+        $customer = $this->givenCustomer();
+        $connection = $this->entityManager->getConnection();
+        $transactionActive = null;
+        $gateway = $this->createStub(StripeGatewayInterface::class);
+        $gateway->method('createCustomer')->willReturnCallback(
+            static function () use ($connection, &$transactionActive): StripeCustomer {
+                $transactionActive = $connection->isTransactionActive();
+
+                return StripeCustomer::constructFrom(['id' => self::STRIPE_CUSTOMER_ID]);
+            },
+        );
+
+        $this->synchronizer($gateway)->synchronize($customer);
+
+        $this->assertFalse($transactionActive);
     }
 
     public function testDoesNotFlushThePendingChangesOfTheApplication(): void
@@ -49,25 +71,41 @@ class CustomerSynchronizerTest extends DatabaseTestCase
 
         $storedName = $this->entityManager->getConnection()->fetchOne('SELECT name FROM lle_saas_customer WHERE id = ?', [$customer->getId()]);
         $this->assertSame(CustomerTest::CUSTOMER_NAME, $storedName);
-        $changeSet = $this->changeSet($customer);
-        $this->assertArrayHasKey('name', $changeSet);
-        $this->assertArrayNotHasKey(CustomerSynchronizer::FIELD_STRIPE_CUSTOMER_ID, $changeSet);
+        $this->entityManager->flush();
+        $this->assertSame(self::STRIPE_CUSTOMER_ID, $this->storedStripeCustomerId((int) $customer->getId()));
     }
 
-    public function testReusesTheStripeCustomerCreatedMeanwhileByAnotherRequest(): void
+    public function testReusesTheStripeCustomerStoredBeforeTheCall(): void
     {
         $customer = $this->givenCustomer();
-        $this->entityManager->getConnection()->update(
-            'lle_saas_customer',
-            ['stripe_customer_id' => self::STRIPE_CUSTOMER_ID],
-            ['id' => $customer->getId()],
-        );
+        $this->storeStripeCustomerId((int) $customer->getId(), self::STRIPE_CUSTOMER_ID);
         $gateway = $this->createMock(StripeGatewayInterface::class);
         $gateway->expects($this->never())->method('createCustomer');
+        $gateway->expects($this->once())->method('updateCustomer')->with(self::STRIPE_CUSTOMER_ID);
 
         $this->synchronizer($gateway)->synchronize($customer);
 
         $this->assertSame(self::STRIPE_CUSTOMER_ID, $customer->getStripeCustomerId());
+    }
+
+    public function testKeepsTheStripeCustomerStoredDuringTheCallByAnotherRequest(): void
+    {
+        $customer = $this->givenCustomer();
+        $customerId = (int) $customer->getId();
+        $gateway = $this->createMock(StripeGatewayInterface::class);
+        $gateway->method('createCustomer')->willReturnCallback(
+            function () use ($customerId): StripeCustomer {
+                $this->storeStripeCustomerId($customerId, self::OTHER_STRIPE_CUSTOMER_ID);
+
+                return StripeCustomer::constructFrom(['id' => self::STRIPE_CUSTOMER_ID]);
+            },
+        );
+        $gateway->expects($this->once())->method('updateCustomer')->with(self::OTHER_STRIPE_CUSTOMER_ID);
+
+        $this->synchronizer($gateway)->synchronize($customer);
+
+        $this->assertSame(self::OTHER_STRIPE_CUSTOMER_ID, $customer->getStripeCustomerId());
+        $this->assertSame(self::OTHER_STRIPE_CUSTOMER_ID, $this->storedStripeCustomerId($customerId));
     }
 
     public function testStripeFailureStoresNothing(): void
@@ -118,7 +156,7 @@ class CustomerSynchronizerTest extends DatabaseTestCase
 
     protected function synchronizer(StripeGatewayInterface $gateway): CustomerSynchronizer
     {
-        return new CustomerSynchronizer($gateway, $this->entityManager, new StripeAppScope(self::APP_ID), new InMemoryStripeApiCallJournal());
+        return new CustomerSynchronizer($gateway, $this->entityManager, new StripeAppScope(self::APP_ID));
     }
 
     protected function givenCustomer(): Customer
@@ -138,15 +176,9 @@ class CustomerSynchronizerTest extends DatabaseTestCase
         return is_string($value) ? $value : null;
     }
 
-    /**
-     * @return array<string, mixed>
-     */
-    protected function changeSet(Customer $customer): array
+    protected function storeStripeCustomerId(int $customerId, string $stripeCustomerId): void
     {
-        $unitOfWork = $this->entityManager->getUnitOfWork();
-        $unitOfWork->computeChangeSets();
-
-        return $unitOfWork->getEntityChangeSet($customer);
+        $this->entityManager->getConnection()->update('lle_saas_customer', ['stripe_customer_id' => $stripeCustomerId], ['id' => $customerId]);
     }
 
     /**
@@ -157,10 +189,18 @@ class CustomerSynchronizerTest extends DatabaseTestCase
         return [
             'name' => CustomerTest::CUSTOMER_NAME,
             'email' => self::BILLING_EMAIL,
-            'metadata' => [
-                CustomerSynchronizer::METADATA_CUSTOMER_ID => (string) $customerId,
-                StripeAppScope::METADATA_APP => self::APP_ID,
-            ],
+            'metadata' => $this->expectedMetadata($customerId),
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function expectedMetadata(int $customerId): array
+    {
+        return [
+            CustomerSynchronizer::METADATA_CUSTOMER_ID => (string) $customerId,
+            StripeAppScope::METADATA_APP => self::APP_ID,
         ];
     }
 }

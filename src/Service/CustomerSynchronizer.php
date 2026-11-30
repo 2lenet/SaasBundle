@@ -4,23 +4,22 @@ declare(strict_types=1);
 
 namespace Lle\SaasBundle\Service;
 
-use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use Lle\SaasBundle\Contracts\CustomerInterface;
 use Lle\SaasBundle\Exception\CustomerNotPersistedException;
-use Lle\SaasBundle\Stripe\StripeApiCallJournalInterface;
 use Lle\SaasBundle\Stripe\StripeAppScope;
 use Lle\SaasBundle\Stripe\StripeGatewayInterface;
 use Stripe\Exception\ApiErrorException;
-use Throwable;
 
 /**
  * Creates or updates the Stripe customer matching a local customer.
  *
- * Creation is safe against a double submit (two tabs, double click):
- *  - the customer row is locked (SELECT ... FOR UPDATE) while the Stripe customer is created: the second request
- *    waits, then finds the Stripe id stored by the first one;
- *  - the idempotency key is derived from the local id: Stripe answers the same customer to a retried creation.
+ * Creation is safe against a double submit (two tabs, double click) without holding a transaction or a lock during
+ * the Stripe call:
+ *  - the idempotency key is derived from the local id, and the creation only sends stable params (metadata): a
+ *    retried creation gets the same Stripe customer for 24 h, even if the name or email changed meanwhile (the same
+ *    key with different params would be refused by Stripe); the name and email are set by an update right after;
+ *  - the Stripe id is stored only if none is yet (conditional update): a concurrent request keeps the id stored first.
  * The Stripe id is written with a targeted update, without flushing the pending changes of the application.
  */
 class CustomerSynchronizer
@@ -28,14 +27,11 @@ class CustomerSynchronizer
     /** Metadata set on the Stripe customer to find the local customer back. */
     public const METADATA_CUSTOMER_ID = 'lle_saas_customer_id';
     public const IDEMPOTENCY_KEY_FORMAT = 'lle_saas_%s_customer_create_%d';
-    public const FIELD_ID = 'id';
-    public const FIELD_STRIPE_CUSTOMER_ID = 'stripeCustomerId';
 
     public function __construct(
         protected StripeGatewayInterface $gateway,
         protected EntityManagerInterface $entityManager,
         protected StripeAppScope $appScope,
-        protected StripeApiCallJournalInterface $apiCallJournal,
     ) {
     }
 
@@ -50,81 +46,56 @@ class CustomerSynchronizer
             throw new CustomerNotPersistedException();
         }
 
-        $stripeCustomerId = $customer->getStripeCustomerId();
-        if ($stripeCustomerId !== null) {
-            $this->gateway->updateCustomer($stripeCustomerId, $this->params($customer, $customerId));
+        $stripeCustomerId = $customer->getStripeCustomerId()
+            ?? $this->storedStripeCustomerId($customer, $customerId)
+            ?? $this->create($customer, $customerId);
+        $customer->setStripeCustomerId($stripeCustomerId);
 
-            return;
-        }
-
-        $this->create($customer, $customerId);
+        $this->gateway->updateCustomer($stripeCustomerId, $this->params($customer, $customerId));
     }
 
     /**
+     * @return string the Stripe id stored for the customer: the one created here, or the one stored meanwhile by a
+     *                concurrent request
+     *
      * @throws ApiErrorException
      */
-    protected function create(CustomerInterface $customer, int $customerId): void
+    protected function create(CustomerInterface $customer, int $customerId): string
     {
-        $connection = $this->entityManager->getConnection();
-        $connection->beginTransaction();
-        try {
-            $stripeCustomerId = $this->lockedStripeCustomerId($customer, $customerId);
-            if ($stripeCustomerId === null) {
-                $stripeCustomerId = $this->gateway->createCustomer(
-                    $this->params($customer, $customerId),
-                    sprintf(self::IDEMPOTENCY_KEY_FORMAT, $this->appScope->getAppId(), $customerId),
-                )->id;
-                $this->storeStripeCustomerId($customer, $customerId, $stripeCustomerId);
-            }
-            $connection->commit();
-        } catch (Throwable $exception) {
-            $connection->rollBack();
+        $stripeCustomerId = $this->gateway->createCustomer(
+            ['metadata' => $this->metadata($customerId)],
+            sprintf(self::IDEMPOTENCY_KEY_FORMAT, $this->appScope->getAppId(), $customerId),
+        )->id;
 
-            throw $exception;
-        } finally {
-            $this->apiCallJournal->release();
+        $metadata = $this->entityManager->getClassMetadata($customer::class);
+        $column = $metadata->getColumnName('stripeCustomerId');
+        $stored = $this->entityManager->getConnection()->executeStatement(
+            sprintf(
+                'UPDATE %1$s SET %2$s = :stripeCustomerId WHERE %3$s = :id AND %2$s IS NULL',
+                $metadata->getTableName(),
+                $column,
+                $metadata->getSingleIdentifierColumnName(),
+            ),
+            ['stripeCustomerId' => $stripeCustomerId, 'id' => $customerId],
+        );
+        if ($stored === 1) {
+            return $stripeCustomerId;
         }
 
-        $this->markStored($customer, $stripeCustomerId);
+        return $this->storedStripeCustomerId($customer, $customerId) ?? $stripeCustomerId;
     }
 
-    /**
-     * Stripe id currently stored, read with a row lock held until the end of the transaction.
-     */
-    protected function lockedStripeCustomerId(CustomerInterface $customer, int $customerId): ?string
+    protected function storedStripeCustomerId(CustomerInterface $customer, int $customerId): ?string
     {
         $stripeCustomerId = $this->entityManager->createQueryBuilder()
-            ->select('customer.' . self::FIELD_STRIPE_CUSTOMER_ID)
+            ->select('customer.stripeCustomerId')
             ->from($customer::class, 'customer')
-            ->andWhere('customer.' . self::FIELD_ID . ' = :id')
+            ->andWhere('customer.id = :id')
             ->setParameter('id', $customerId)
             ->getQuery()
-            ->setLockMode(LockMode::PESSIMISTIC_WRITE)
             ->getSingleScalarResult();
 
         return is_string($stripeCustomerId) && $stripeCustomerId !== '' ? $stripeCustomerId : null;
-    }
-
-    protected function storeStripeCustomerId(CustomerInterface $customer, int $customerId, string $stripeCustomerId): void
-    {
-        $metadata = $this->entityManager->getClassMetadata($customer::class);
-        $this->entityManager->getConnection()->update(
-            $metadata->getTableName(),
-            [$metadata->getColumnName(self::FIELD_STRIPE_CUSTOMER_ID) => $stripeCustomerId],
-            [$metadata->getColumnName(self::FIELD_ID) => $customerId],
-        );
-    }
-
-    /**
-     * Sets the id on the entity as already stored, so that the next flush of the application does not write it again.
-     */
-    protected function markStored(CustomerInterface $customer, string $stripeCustomerId): void
-    {
-        $customer->setStripeCustomerId($stripeCustomerId);
-        $unitOfWork = $this->entityManager->getUnitOfWork();
-        if ($unitOfWork->isInIdentityMap($customer)) {
-            $unitOfWork->setOriginalEntityProperty(spl_object_id($customer), self::FIELD_STRIPE_CUSTOMER_ID, $stripeCustomerId);
-        }
     }
 
     /**
@@ -135,7 +106,15 @@ class CustomerSynchronizer
         return [
             'name' => (string) $customer->getName(),
             'email' => $customer->getBillingEmail(),
-            'metadata' => [self::METADATA_CUSTOMER_ID => (string) $customerId] + $this->appScope->metadata(),
+            'metadata' => $this->metadata($customerId),
         ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    protected function metadata(int $customerId): array
+    {
+        return [self::METADATA_CUSTOMER_ID => (string) $customerId] + $this->appScope->metadata();
     }
 }

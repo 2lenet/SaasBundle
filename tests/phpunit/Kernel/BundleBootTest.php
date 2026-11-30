@@ -10,10 +10,13 @@ use Lle\SaasBundle\Command\ReconcileCommand;
 use Lle\SaasBundle\Command\WebhookReplayCommand;
 use Lle\SaasBundle\Crudit\Config\AbstractReadOnlyCrudConfig;
 use Lle\SaasBundle\DependencyInjection\LleSaasExtension;
+use Lle\SaasBundle\Security\IsSubscribedAttributeListener;
 use Lle\SaasBundle\Stripe\StripeGateway;
 use Lle\SaasBundle\Stripe\StripeGatewayInterface;
 use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
 class BundleBootTest extends KernelTestCase
@@ -41,6 +44,20 @@ class BundleBootTest extends KernelTestCase
         $gateway = static::getContainer()->get(StripeGatewayInterface::class);
 
         $this->assertInstanceOf(StripeGateway::class, $gateway);
+    }
+
+    public function testIsSubscribedAttributeIsChecked(): void
+    {
+        self::bootKernel();
+        /** @var EventDispatcherInterface $dispatcher */
+        $dispatcher = static::getContainer()->get('event_dispatcher');
+
+        $listeners = array_map(
+            static fn (mixed $listener): mixed => is_array($listener) ? $listener[0]::class : $listener,
+            $dispatcher->getListeners(KernelEvents::CONTROLLER_ARGUMENTS),
+        );
+
+        $this->assertContains(IsSubscribedAttributeListener::class, $listeners);
     }
 
     public function testPlanSyncCommandIsRegistered(): void

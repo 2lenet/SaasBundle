@@ -209,7 +209,7 @@ class StripeGatewayTest extends TestCase
         $this->assertSame(self::STRIPE_CUSTOMER_ID, $call->getStripeCustomerId());
     }
 
-    public function testListSubscriptionsAsksForEveryStatus(): void
+    public function testListNonCanceledSubscriptionsLeavesTheHistoryOut(): void
     {
         $this->httpClient->queue([
             'object' => 'list',
@@ -219,10 +219,10 @@ class StripeGatewayTest extends TestCase
         ]);
         $gateway = $this->gateway();
 
-        $subscriptions = $gateway->listSubscriptions();
+        $subscriptions = $gateway->listNonCanceledSubscriptions();
 
         $this->assertCount(2, $subscriptions);
-        $this->assertSame(StripeGateway::SUBSCRIPTION_STATUS_ALL, $this->httpClient->getRequests()[0]['params']['status']);
+        $this->assertArrayNotHasKey('status', $this->httpClient->getRequests()[0]['params']);
         $this->assertSame(StripeGateway::OPERATION_SUBSCRIPTIONS_LIST, $this->journal->calls[0]->getOperation());
     }
 

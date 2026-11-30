@@ -26,14 +26,9 @@ class StripeGateway implements StripeGatewayInterface
     public const OPERATION_BILLING_PORTAL_SESSIONS_CREATE = 'billing_portal.sessions.create';
     public const OPERATION_SUBSCRIPTIONS_RETRIEVE = 'subscriptions.retrieve';
     public const OPERATION_SUBSCRIPTIONS_LIST = 'subscriptions.all';
-    public const SUBSCRIPTION_STATUS_ALL = 'all';
     public const PARAM_ID = 'id';
-
-    /** The SDK adds a random key to the retried POST requests; an explicit key is only useful when it is stable. */
-    public const OPTION_IDEMPOTENCY_KEY = 'idempotency_key';
     public const PAGE_SIZE = 100;
     public const PRICE_TYPE_RECURRING = 'recurring';
-    public const EXPAND_PRODUCT = 'data.product';
 
     public function __construct(
         protected StripeClient $client,
@@ -43,7 +38,8 @@ class StripeGateway implements StripeGatewayInterface
 
     public function createCustomer(array $params, ?string $idempotencyKey = null): Customer
     {
-        $options = $idempotencyKey === null ? [] : [self::OPTION_IDEMPOTENCY_KEY => $idempotencyKey];
+        // the SDK adds a random key to the retried POST requests; an explicit key is only useful when it is stable
+        $options = $idempotencyKey === null ? [] : ['idempotency_key' => $idempotencyKey];
 
         return $this->recorder->record(
             self::OPERATION_CUSTOMERS_CREATE,
@@ -79,19 +75,19 @@ class StripeGateway implements StripeGatewayInterface
         /** @var list<Price> $prices */
         $prices = $this->paginate(
             self::OPERATION_PRICES_LIST,
-            ['active' => true, 'type' => self::PRICE_TYPE_RECURRING, 'expand' => [self::EXPAND_PRODUCT]],
+            ['active' => true, 'type' => self::PRICE_TYPE_RECURRING, 'expand' => ['data.product']],
             fn (array $params): Collection => $this->client->prices->all($params),
         );
 
         return $prices;
     }
 
-    public function listSubscriptions(): array
+    public function listNonCanceledSubscriptions(): array
     {
         /** @var list<Subscription> $subscriptions */
         $subscriptions = $this->paginate(
             self::OPERATION_SUBSCRIPTIONS_LIST,
-            ['status' => self::SUBSCRIPTION_STATUS_ALL],
+            [],
             fn (array $params): Collection => $this->client->subscriptions->all($params),
         );
 
@@ -103,7 +99,7 @@ class StripeGateway implements StripeGatewayInterface
         /** @var list<Subscription> $subscriptions */
         $subscriptions = $this->paginate(
             self::OPERATION_SUBSCRIPTIONS_LIST,
-            [self::PARAM_CUSTOMER => $stripeCustomerId, 'status' => self::SUBSCRIPTION_STATUS_ALL],
+            [self::PARAM_CUSTOMER => $stripeCustomerId, 'status' => 'all'],
             fn (array $params): Collection => $this->client->subscriptions->all($params),
             $stripeCustomerId,
         );

@@ -6,9 +6,12 @@ namespace Lle\SaasBundle\Stripe;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Lle\SaasBundle\Entity\StripeApiCall;
+use Monolog\Attribute\WithMonologChannel;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Symfony\Component\HttpKernel\KernelEvents;
+use Throwable;
 
 /**
  * Writes the journal with a direct insert rather than persist()/flush(): flushing here would also write the pending
@@ -19,9 +22,11 @@ use Symfony\Component\HttpKernel\KernelEvents;
  * would be lost on rollback, and on PostgreSQL a failing insert would abort the whole transaction.
  *
  * Columns and types come from the Doctrine metadata, so the naming strategy of the application is respected.
+ * A failing insert is logged and skipped: the journal never breaks the caller, and the other entries are written.
  *
  * @internal not part of the public API of the bundle: may change without notice
  */
+#[WithMonologChannel(StripeApiCallRecorder::LOG_CHANNEL)]
 class DoctrineStripeApiCallJournal implements StripeApiCallJournalInterface, EventSubscriberInterface
 {
     /** @var list<StripeApiCall> */
@@ -29,6 +34,7 @@ class DoctrineStripeApiCallJournal implements StripeApiCallJournalInterface, Eve
 
     public function __construct(
         protected EntityManagerInterface $entityManager,
+        protected LoggerInterface $logger,
     ) {
     }
 
@@ -56,7 +62,14 @@ class DoctrineStripeApiCallJournal implements StripeApiCallJournalInterface, Eve
         $pending = $this->pending;
         $this->pending = [];
         foreach ($pending as $call) {
-            $this->insert($call);
+            try {
+                $this->insert($call);
+            } catch (Throwable $exception) {
+                $this->logger->warning(
+                    'Stripe API call ' . $call->getOperation() . ' could not be journaled: ' . $exception->getMessage(),
+                    ['exception' => $exception, 'stripe_request_id' => $call->getStripeRequestId()],
+                );
+            }
         }
     }
 

@@ -19,6 +19,7 @@ use Lle\SaasBundle\Tests\Entity\CustomerTest;
 use Lle\SaasBundle\Tests\Fixtures\Stripe\StripeEventPayload;
 use Lle\SaasBundle\Tests\Kernel\TestKernel;
 use Lle\SaasBundle\Tests\Repository\DatabaseTestCase;
+use Stripe\Exception\InvalidRequestException;
 use Stripe\Subscription as StripeSubscription;
 
 class SubscriptionReconcilerTest extends DatabaseTestCase
@@ -90,6 +91,19 @@ class SubscriptionReconcilerTest extends DatabaseTestCase
         $this->assertSame([], $report->getDrifted());
     }
 
+    public function testRunningSubscriptionAbsentFromTheListIsReadAloneAndFixed(): void
+    {
+        $this->givenLocalSubscription(SubscriptionStatus::Active);
+        $canceled = $this->stripeSubscription(['status' => 'canceled']);
+
+        $report = $this->reconciler([], [StripeEventPayload::SUBSCRIPTION_ID => $canceled])->reconcile(true);
+
+        $this->assertStringContainsString('status active → canceled', $report->getDrifted()[StripeEventPayload::SUBSCRIPTION_ID] ?? '');
+        $this->assertSame([], $report->getOrphans());
+        $this->assertFalse($report->hasUnresolved());
+        $this->assertSame(SubscriptionStatus::Canceled, $this->local()?->getStatus());
+    }
+
     public function testReportsTheRunningSubscriptionsUnknownToStripe(): void
     {
         $this->givenLocalSubscription(SubscriptionStatus::Active);
@@ -123,12 +137,17 @@ class SubscriptionReconcilerTest extends DatabaseTestCase
     }
 
     /**
-     * @param list<StripeSubscription> $stripeSubscriptions
+     * @param list<StripeSubscription>          $stripeSubscriptions listed (not canceled)
+     * @param array<string, StripeSubscription> $retrievable         read one by one; any other id is unknown to Stripe
      */
-    protected function reconciler(array $stripeSubscriptions): SubscriptionReconciler
+    protected function reconciler(array $stripeSubscriptions, array $retrievable = []): SubscriptionReconciler
     {
         $gateway = $this->createStub(StripeGatewayInterface::class);
-        $gateway->method('listSubscriptions')->willReturn($stripeSubscriptions);
+        $gateway->method('listNonCanceledSubscriptions')->willReturn($stripeSubscriptions);
+        $gateway->method('retrieveSubscription')->willReturnCallback(
+            static fn (string $stripeSubscriptionId): StripeSubscription => $retrievable[$stripeSubscriptionId]
+                ?? throw InvalidRequestException::factory('No such subscription', 404, null, null, null, SubscriptionReconciler::RESOURCE_MISSING),
+        );
 
         return new SubscriptionReconciler(
             $gateway,

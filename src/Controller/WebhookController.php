@@ -23,8 +23,6 @@ class WebhookController
 {
     public const ROUTE = 'lle_saas_webhook';
     public const SIGNATURE_HEADER = 'Stripe-Signature';
-    public const KEY_STATUS = 'status';
-    public const KEY_ERROR = 'error';
     /** Fixed answer: the message of the SDK describes the expected secret (length, last characters). */
     public const ERROR_INVALID_SIGNATURE = 'invalid_signature';
 
@@ -42,12 +40,12 @@ class WebhookController
                 (string) $request->headers->get(self::SIGNATURE_HEADER),
             );
         } catch (InvalidWebhookException) {
-            return new JsonResponse([self::KEY_ERROR => self::ERROR_INVALID_SIGNATURE], Response::HTTP_BAD_REQUEST);
+            return new JsonResponse(['error' => self::ERROR_INVALID_SIGNATURE], Response::HTTP_BAD_REQUEST);
         }
 
         $status = $journal->getStatus();
 
-        return new JsonResponse([self::KEY_STATUS => $status->value], match ($status) {
+        return new JsonResponse(['status' => $status->value], match ($status) {
             StripeEventStatus::Failed => Response::HTTP_INTERNAL_SERVER_ERROR,
             StripeEventStatus::Processing => Response::HTTP_CONFLICT,
             default => Response::HTTP_OK,

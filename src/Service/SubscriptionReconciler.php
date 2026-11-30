@@ -14,6 +14,7 @@ use Lle\SaasBundle\Stripe\StripeAppScope;
 use Lle\SaasBundle\Stripe\StripeGatewayInterface;
 use Stripe\Customer as StripeCustomer;
 use Stripe\Exception\ApiErrorException;
+use Stripe\Exception\InvalidRequestException;
 use Stripe\Price;
 use Stripe\Subscription as StripeSubscription;
 use Throwable;
@@ -23,14 +24,16 @@ use Throwable;
  *  - "missing": running Stripe subscription of this application, absent locally (ended ones are history: skipped);
  *  - "drifted": status, price (of the subscription item) or cancellation at period end different;
  *  - "orphan": local subscription still running, unknown to Stripe (reported only).
+ * Only the non-canceled subscriptions are listed (the history of the account is left out); a local subscription still
+ * running but absent from the listing is read alone (canceled meanwhile → drifted).
  * With $fix, missing and drifted subscriptions are synchronized (lifecycle events dispatched).
  *
  * @internal not part of the public API of the bundle: may change without notice
  */
 class SubscriptionReconciler
 {
-    public const DIFFERENCE_SEPARATOR = ', ';
-    public const NONE = '-';
+    /** Stripe error code of an object that does not exist. */
+    public const RESOURCE_MISSING = 'resource_missing';
 
     public function __construct(
         protected StripeGatewayInterface $gateway,
@@ -56,40 +59,67 @@ class SubscriptionReconciler
         $localStripeCustomerIds = $this->customerRepository->findStripeCustomerIds();
 
         $seen = [];
-        foreach ($this->gateway->listSubscriptions() as $stripeSubscription) {
+        foreach ($this->gateway->listNonCanceledSubscriptions() as $stripeSubscription) {
             $seen[$stripeSubscription->id] = true;
-            $local = $locals[$stripeSubscription->id] ?? null;
-
-            if ($local === null) {
-                if (!$this->belongsToTheApplication($stripeSubscription, $localStripeCustomerIds)) {
-                    $report->addForeign();
-                    continue;
-                }
-                if (SubscriptionStatus::tryFrom($stripeSubscription->status)?->isTerminal() === true) {
-                    // ended before the application knew it (history): nothing to give access to
-                    continue;
-                }
-                $report->addMissing($stripeSubscription->id, $stripeSubscription->status);
-            } else {
-                $differences = $this->differences($local, $stripeSubscription);
-                if ($differences === []) {
-                    continue;
-                }
-                $report->addDrifted($stripeSubscription->id, implode(self::DIFFERENCE_SEPARATOR, $differences));
-            }
-
-            if ($fix) {
-                $this->fix($stripeSubscription, $report);
-            }
+            $this->compare($stripeSubscription, $locals[$stripeSubscription->id] ?? null, $localStripeCustomerIds, $report, $fix);
         }
 
+        // running locally but not listed: canceled in Stripe meanwhile (read alone), or unknown to Stripe
         foreach ($locals as $stripeSubscriptionId => $local) {
-            if (!isset($seen[$stripeSubscriptionId]) && !$local->getStatus()->isTerminal()) {
-                $report->addOrphan($stripeSubscriptionId);
+            if (isset($seen[$stripeSubscriptionId]) || $local->getStatus()->isTerminal()) {
+                continue;
             }
+            try {
+                $stripeSubscription = $this->gateway->retrieveSubscription($stripeSubscriptionId);
+            } catch (InvalidRequestException $exception) {
+                if ($exception->getStripeCode() === self::RESOURCE_MISSING) {
+                    $report->addOrphan($stripeSubscriptionId);
+                } else {
+                    $report->addFailed($stripeSubscriptionId, $exception->getMessage());
+                }
+                continue;
+            } catch (ApiErrorException $exception) {
+                $report->addFailed($stripeSubscriptionId, $exception->getMessage());
+                continue;
+            }
+            $this->compare($stripeSubscription, $local, $localStripeCustomerIds, $report, $fix);
         }
 
         return $report;
+    }
+
+    /**
+     * @param array<string, true> $localStripeCustomerIds
+     */
+    protected function compare(
+        StripeSubscription $stripeSubscription,
+        ?Subscription $local,
+        array $localStripeCustomerIds,
+        ReconcileReport $report,
+        bool $fix,
+    ): void {
+        if ($local === null) {
+            if (!$this->belongsToTheApplication($stripeSubscription, $localStripeCustomerIds)) {
+                $report->addForeign();
+
+                return;
+            }
+            if (SubscriptionStatus::tryFrom($stripeSubscription->status)?->isTerminal() === true) {
+                // ended before the application knew it (history): nothing to give access to
+                return;
+            }
+            $report->addMissing($stripeSubscription->id, $stripeSubscription->status);
+        } else {
+            $differences = $this->differences($local, $stripeSubscription);
+            if ($differences === []) {
+                return;
+            }
+            $report->addDrifted($stripeSubscription->id, implode(', ', $differences));
+        }
+
+        if ($fix) {
+            $this->fix($stripeSubscription, $report);
+        }
     }
 
     protected function fix(StripeSubscription $stripeSubscription, ReconcileReport $report): void
@@ -132,7 +162,7 @@ class SubscriptionReconciler
         $stripePriceId = $price instanceof Price ? $price->id : null;
         $localPriceId = $local->getStripePriceId();
         if ($stripePriceId !== null && $localPriceId !== $stripePriceId) {
-            $differences[] = 'price ' . ($localPriceId ?? self::NONE) . ' → ' . $stripePriceId;
+            $differences[] = 'price ' . ($localPriceId ?? '-') . ' → ' . $stripePriceId;
         }
 
         if ($local->isCancelAtPeriodEnd() !== $stripeSubscription->cancel_at_period_end) {

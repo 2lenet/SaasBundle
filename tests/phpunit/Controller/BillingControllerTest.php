@@ -64,16 +64,18 @@ class BillingControllerTest extends WebTestCase
     {
         $this->givenPlan(true);
         $this->login(CustomerRole::Owner, [SaasRole::CUSTOMER_ACTION_CHECKOUT], null);
+        // customer created (stable params), then named, then the checkout session
+        $this->stripe->queue(['id' => self::STRIPE_CUSTOMER_ID, 'object' => 'customer']);
         $this->stripe->queue(['id' => self::STRIPE_CUSTOMER_ID, 'object' => 'customer']);
         $this->stripe->queue(['id' => 'cs_test_1', 'object' => 'checkout.session', 'url' => self::STRIPE_CHECKOUT_URL]);
 
         $this->client->request('POST', self::CHECKOUT_URL);
 
         $this->assertResponseRedirects(self::STRIPE_CHECKOUT_URL, Response::HTTP_SEE_OTHER);
-        $checkoutParams = $this->stripe->getRequests()[1]['params'];
+        $checkoutParams = $this->stripe->getRequests()[2]['params'];
         $this->assertSame('http://localhost/billing/success?session_id={CHECKOUT_SESSION_ID}', $checkoutParams['success_url']);
         $this->assertSame('http://localhost/pricing', $checkoutParams['cancel_url']);
-        $this->assertCount(2, $this->entityManager->getRepository(StripeApiCall::class)->findAll());
+        $this->assertCount(3, $this->entityManager->getRepository(StripeApiCall::class)->findAll());
     }
 
     public function testCheckoutRequiresTheCredentialRole(): void

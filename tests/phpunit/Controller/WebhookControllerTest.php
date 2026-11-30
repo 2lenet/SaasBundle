@@ -53,7 +53,7 @@ class WebhookControllerTest extends WebTestCase
 
         $this->assertResponseStatusCodeSame(Response::HTTP_BAD_REQUEST);
         // nothing about the expected secret (the SDK message gives its length and last characters)
-        $this->assertSame([WebhookController::KEY_ERROR => WebhookController::ERROR_INVALID_SIGNATURE], $this->responseData());
+        $this->assertSame(['error' => WebhookController::ERROR_INVALID_SIGNATURE], $this->responseData());
     }
 
     public function testFailedProcessingAsksStripeToRetry(): void

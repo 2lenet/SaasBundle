@@ -7,6 +7,7 @@ namespace Lle\SaasBundle\Tests\Kernel;
 use Doctrine\Bundle\DoctrineBundle\DoctrineBundle;
 use Lle\SaasBundle\LleSaasBundle;
 use Lle\SaasBundle\Tests\Fixtures\Entity\User;
+use Lle\SaasBundle\Tests\Fixtures\Stripe\StripeEventPayload;
 use Lle\SaasBundle\Tests\Fixtures\Webhook\RecordingStripeEventHandler;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
@@ -110,6 +111,7 @@ class TestKernel extends Kernel
                 'secret_key' => 'sk_test_kernel',
                 'webhook_secret' => self::WEBHOOK_SECRET,
                 'app_id' => self::APP_ID,
+                'api_version' => StripeEventPayload::API_VERSION,
             ],
         ]);
     }

@@ -10,6 +10,7 @@ use Lle\SaasBundle\Repository\StripeApiCallRepository;
 use Lle\SaasBundle\Stripe\DoctrineStripeApiCallJournal;
 use Lle\SaasBundle\Tests\Entity\CustomerTest;
 use Lle\SaasBundle\Tests\Repository\DatabaseTestCase;
+use Psr\Log\LoggerInterface;
 
 class DoctrineStripeApiCallJournalTest extends DatabaseTestCase
 {
@@ -54,6 +55,24 @@ class DoctrineStripeApiCallJournalTest extends DatabaseTestCase
         $journal->release();
 
         $this->assertSame(0, $countInsideTransaction);
+        $this->assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM lle_saas_stripe_api_call'));
+    }
+
+    public function testAFailingInsertIsLoggedAndDoesNotLoseTheRestOfThePendingCalls(): void
+    {
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())->method('warning');
+        $journal = new DoctrineStripeApiCallJournal($this->entityManager, $logger);
+        $connection = $this->entityManager->getConnection();
+        $invalidCall = (new StripeApiCall())->setSuccess(true);
+        $validCall = (new StripeApiCall())->setOperation('customers.create')->setSuccess(true);
+
+        $connection->beginTransaction();
+        $journal->write($invalidCall);
+        $journal->write($validCall);
+        $connection->rollBack();
+        $journal->release();
+
         $this->assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM lle_saas_stripe_api_call'));
     }
 
